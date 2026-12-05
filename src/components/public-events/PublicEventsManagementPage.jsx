@@ -11,6 +11,91 @@ import {
   formatEventLifecycleStatus,
   formatMoney,
 } from "@/lib/publicEvents";
+import { PUBLIC_EVENT_VIDEO_MAX_BYTES, STORAGE_SAFE_UPLOAD_MAX_BYTES, formatUploadLimit } from "@/lib/uploadLimits";
+
+const VIDEO_EXT_PATTERN = /\.(mp4|webm|ogg|mov|m4v|avi|mkv)(\?.*)?$/i;
+const IMAGE_EXT_PATTERN = /\.(png|jpe?g|webp|gif|bmp|svg|avif)(\?.*)?$/i;
+
+function isVideoMedia(fileOrUrl, storedPath = "") {
+  if (typeof File !== "undefined" && fileOrUrl instanceof File) {
+    const mime = String(fileOrUrl.type || "").toLowerCase();
+    if (mime.startsWith("video/")) return true;
+    return VIDEO_EXT_PATTERN.test(String(fileOrUrl.name || ""));
+  }
+  const candidates = [fileOrUrl, storedPath].map((value) => String(value || "").trim()).filter(Boolean);
+  return candidates.some((value) => /^data:video\//i.test(value) || VIDEO_EXT_PATTERN.test(value));
+}
+
+function validatePublicEventMediaFile(file) {
+  if (!(file instanceof File)) return "";
+  const mime = String(file.type || "").toLowerCase();
+  const name = String(file.name || "");
+  const isVideo = mime.startsWith("video/") || VIDEO_EXT_PATTERN.test(name);
+  const isImage = mime.startsWith("image/") || IMAGE_EXT_PATTERN.test(name);
+  if (!isVideo && !isImage) {
+    return "Please select a valid image or video file.";
+  }
+  if (isVideo && file.size > PUBLIC_EVENT_VIDEO_MAX_BYTES) {
+    return `Video file size must be ${formatUploadLimit(PUBLIC_EVENT_VIDEO_MAX_BYTES)} or less.`;
+  }
+  if (!isVideo && file.size > STORAGE_SAFE_UPLOAD_MAX_BYTES) {
+    return `Image file size must be ${formatUploadLimit(STORAGE_SAFE_UPLOAD_MAX_BYTES)} or less.`;
+  }
+  return "";
+}
+
+async function uploadPublicEventMedia(file, eventId = "") {
+  const validationError = validatePublicEventMediaFile(file);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+
+  const prepareResponse = await fetch("/api/coordinator/public-events/upload-url", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      eventId,
+      fileName: file.name || "event-media",
+      contentType: file.type || "application/octet-stream",
+      fileSize: file.size || 0,
+    }),
+  });
+  const prepareData = await prepareResponse.json().catch(() => ({}));
+  if (!prepareResponse.ok) {
+    throw new Error(prepareData?.message || "Unable to prepare event media upload.");
+  }
+
+  const uploadResponse = await fetch(prepareData.signedUrl, {
+    method: "PUT",
+    headers: {
+      "Content-Type": file.type || "application/octet-stream",
+    },
+    body: file,
+  });
+
+  if (!uploadResponse.ok) {
+    const errorText = await uploadResponse.text().catch(() => "");
+    if (
+      uploadResponse.status === 413 ||
+      /EntityTooLarge|Payload too large|object exceeded the maximum allowed size/i.test(errorText)
+    ) {
+      const isVideo = isVideoMedia(file);
+      throw new Error(
+        isVideo
+          ? `Video file size must be ${formatUploadLimit(PUBLIC_EVENT_VIDEO_MAX_BYTES)} or less.`
+          : `Image file size must be ${formatUploadLimit(STORAGE_SAFE_UPLOAD_MAX_BYTES)} or less.`
+      );
+    }
+    throw new Error(errorText || "Unable to upload event media.");
+  }
+
+  return {
+    eventId: prepareData.eventId,
+    bucket: prepareData.bucket,
+    objectPath: prepareData.objectPath,
+    storedPath: prepareData.path,
+  };
+}
 
 const EVENT_CATEGORIES = [
   { id: "alh-students", label: "Ashshajrah Students" },
@@ -431,6 +516,8 @@ export default function PublicEventsManagementPage({
   const [copiedMeetLink, setCopiedMeetLink] = useState("");
   const [previewImage, setPreviewImage] = useState("");
   const [editPreviewImage, setEditPreviewImage] = useState("");
+  const [mediaError, setMediaError] = useState("");
+  const [editMediaError, setEditMediaError] = useState("");
   const [publicationLoadingId, setPublicationLoadingId] = useState("");
   const [syncingRecordingId, setSyncingRecordingId] = useState("");
   const [formResetKey, setFormResetKey] = useState(0);
@@ -564,6 +651,7 @@ export default function PublicEventsManagementPage({
     setEditingItem(null);
     setEditForm(EMPTY_FORM);
     setEditPreviewImage("");
+    setEditMediaError("");
     if (editFileInputRef.current) {
       editFileInputRef.current.value = "";
     }
@@ -597,6 +685,7 @@ export default function PublicEventsManagementPage({
       location: item.location || "",
     });
     setEditPreviewImage(item.image_url || "");
+    setEditMediaError("");
     if (editFileInputRef.current) {
       editFileInputRef.current.value = "";
     }
@@ -608,6 +697,7 @@ export default function PublicEventsManagementPage({
     setMessage("");
 
     try {
+      setMediaError("");
       const payload = new FormData();
       payload.set("eventCategory", form.eventCategory);
       payload.set("eventType", form.eventType || "online");
@@ -624,7 +714,11 @@ export default function PublicEventsManagementPage({
       payload.set("registrationFormSchema", JSON.stringify(form.registrationFormSchema || []));
       payload.set("days", JSON.stringify(form.days || []));
       if (form.image instanceof File) {
-        payload.set("image", form.image);
+        const uploadedMedia = await uploadPublicEventMedia(form.image);
+        payload.set("eventId", uploadedMedia.eventId);
+        payload.set("imageBucket", uploadedMedia.bucket);
+        payload.set("imageObjectPath", uploadedMedia.objectPath);
+        payload.set("imageStoredPath", uploadedMedia.storedPath);
       }
 
       const response = await fetch("/api/coordinator/public-events", {
@@ -664,6 +758,7 @@ export default function PublicEventsManagementPage({
     setMessage("");
 
     try {
+      setEditMediaError("");
       const payload = new FormData();
       payload.set("eventCategory", editForm.eventCategory);
       payload.set("eventType", editForm.eventType || "online");
@@ -680,7 +775,10 @@ export default function PublicEventsManagementPage({
       payload.set("registrationFormSchema", JSON.stringify(editForm.registrationFormSchema || []));
       payload.set("days", JSON.stringify(editForm.days || []));
       if (editForm.image instanceof File) {
-        payload.set("image", editForm.image);
+        const uploadedMedia = await uploadPublicEventMedia(editForm.image, editingItem.id);
+        payload.set("imageBucket", uploadedMedia.bucket);
+        payload.set("imageObjectPath", uploadedMedia.objectPath);
+        payload.set("imageStoredPath", uploadedMedia.storedPath);
       }
 
       const response = await fetch(`${apiPath}/${encodeURIComponent(editingItem.id)}`, {
@@ -789,7 +887,7 @@ export default function PublicEventsManagementPage({
     <div className="min-h-screen bg-[#FAF7F0]">
       <div className="relative mx-auto max-w-7xl space-y-6 px-4 py-4 sm:px-6 lg:px-8">
         {message ? (
-          <div className={`fixed right-4 top-4 z-[10000] rounded-2xl border px-4 py-3 text-sm font-semibold shadow-[0_18px_40px_-24px_rgba(13,59,46,0.45)] ${tone === "success" ? "border-[#2D8A6A]/25 bg-[linear-gradient(135deg,#0D3B2E,#0D5C48)] text-[#FFF5D6]" : "border-rose-200 bg-white text-rose-700"}`}>
+          <div className={`fixed right-4 top-4 z-[10030] rounded-2xl border px-4 py-3 text-sm font-semibold shadow-[0_18px_40px_-24px_rgba(13,59,46,0.45)] ${tone === "success" ? "border-[#2D8A6A]/25 bg-[linear-gradient(135deg,#0D3B2E,#0D5C48)] text-[#FFF5D6]" : "border-rose-200 bg-white text-rose-700"}`}>
             {message}
           </div>
         ) : null}
@@ -848,7 +946,11 @@ export default function PublicEventsManagementPage({
               <div className="max-h-[calc(100vh-8rem)] space-y-4 overflow-y-auto p-5 text-sm text-[#245C4F] sm:p-6">
                 {selected.image_url ? (
                   <div className="overflow-hidden rounded-[1.5rem] border border-[#2D8A6A]/10 bg-white">
-                    <img src={selected.image_url} alt={selected.title} className="h-32 w-full object-cover sm:h-36" />
+                    {isVideoMedia(selected.image_url, selected.image_stored_path) ? (
+                      <video src={selected.image_url} controls playsInline preload="metadata" className="max-h-72 w-full bg-black object-contain" />
+                    ) : (
+                      <img src={selected.image_url} alt={selected.title} className="h-32 w-full object-cover sm:h-36" />
+                    )}
                   </div>
                 ) : null}
                 <div className="grid grid-cols-2 gap-3">
@@ -1343,23 +1445,41 @@ export default function PublicEventsManagementPage({
                     <textarea rows={4} value={editForm.description} onChange={(event) => setEditForm((current) => ({ ...current, description: event.target.value }))} className="w-full rounded-2xl border border-[#2D8A6A]/20 bg-white px-4 py-3 text-sm outline-none focus:border-[#2D8A6A] focus:ring-2 focus:ring-[#FFF5D6]" required />
                   </label>
                   <label className="block md:col-span-2">
-                    <span className="mb-2 block text-sm font-semibold text-[#245C4F]">Replace event image</span>
+                    <span className="mb-2 block text-sm font-semibold text-[#245C4F]">
+                      Replace event image or video <span className="text-xs font-normal text-[#6B7280]">(Video max {formatUploadLimit(PUBLIC_EVENT_VIDEO_MAX_BYTES)})</span>
+                    </span>
                     <input
                       ref={editFileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/*"
                       onChange={(event) => {
                         const file = event.target.files?.[0] || null;
+                        if (file) {
+                          const validationError = validatePublicEventMediaFile(file);
+                          if (validationError) {
+                            setEditMediaError(validationError);
+                            setTone("error");
+                            setMessage(validationError);
+                            event.target.value = "";
+                            return;
+                          }
+                        }
+                        setEditMediaError("");
                         setEditForm((current) => ({ ...current, image: file }));
                         if (editPreviewImage?.startsWith("blob:")) URL.revokeObjectURL(editPreviewImage);
                         setEditPreviewImage(file ? URL.createObjectURL(file) : editingItem.image_url || "");
                       }}
                       className="w-full rounded-2xl border border-[#2D8A6A]/20 bg-white px-4 py-3 text-sm outline-none file:mr-4 file:rounded-xl file:border-0 file:bg-[#0D5C48] file:px-3 file:py-2 file:text-sm file:font-semibold file:text-[#FAF7F0]"
                     />
+                    {editMediaError ? <p className="mt-2 text-xs font-semibold text-rose-700">{editMediaError}</p> : null}
                   </label>
                   {editPreviewImage ? (
                     <div className="md:col-span-2 overflow-hidden rounded-[1.5rem] border border-[#2D8A6A]/15 bg-white">
-                      <img src={editPreviewImage} alt="Event preview" className="h-60 w-full object-cover" />
+                      {isVideoMedia(editForm.image || editPreviewImage, !editForm.image ? editingItem?.image_stored_path : "") ? (
+                        <video src={editPreviewImage} controls playsInline preload="metadata" className="h-60 w-full bg-black object-contain" />
+                      ) : (
+                        <img src={editPreviewImage} alt="Event preview" className="h-60 w-full object-cover" />
+                      )}
                     </div>
                   ) : null}
                   <div className="md:col-span-2 flex flex-wrap gap-3">
@@ -1509,13 +1629,29 @@ export default function PublicEventsManagementPage({
                     <textarea rows={4} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} className="w-full rounded-2xl border border-[#2D8A6A]/20 bg-white px-4 py-3 text-sm outline-none focus:border-[#2D8A6A] focus:ring-2 focus:ring-[#FFF5D6]" required />
                   </label>
                   <label className="block md:col-span-2">
-                    <span className="mb-2 block text-sm font-semibold text-[#245C4F]">Event image</span>
+                    <span className="mb-2 block text-sm font-semibold text-[#245C4F]">
+                      Event image or video <span className="text-xs font-normal text-[#6B7280]">(Video max {formatUploadLimit(PUBLIC_EVENT_VIDEO_MAX_BYTES)})</span>
+                    </span>
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/*"
                       onChange={(event) => {
                         const file = event.target.files?.[0] || null;
+                        if (file) {
+                          const validationError = validatePublicEventMediaFile(file);
+                          if (validationError) {
+                            setMediaError(validationError);
+                            setTone("error");
+                            setMessage(validationError);
+                            setForm((current) => ({ ...current, image: null }));
+                            if (previewImage?.startsWith("blob:")) URL.revokeObjectURL(previewImage);
+                            setPreviewImage("");
+                            event.target.value = "";
+                            return;
+                          }
+                        }
+                        setMediaError("");
                         setForm((current) => ({ ...current, image: file }));
                         if (previewImage?.startsWith("blob:")) URL.revokeObjectURL(previewImage);
                         setPreviewImage(file ? URL.createObjectURL(file) : "");
@@ -1523,10 +1659,15 @@ export default function PublicEventsManagementPage({
                       className="w-full rounded-2xl border border-[#2D8A6A]/20 bg-white px-4 py-3 text-sm outline-none file:mr-4 file:rounded-xl file:border-0 file:bg-[#0D5C48] file:px-3 file:py-2 file:text-sm file:font-semibold file:text-[#FAF7F0]"
                       required
                     />
+                    {mediaError ? <p className="mt-2 text-xs font-semibold text-rose-700">{mediaError}</p> : null}
                   </label>
                   {previewImage ? (
                     <div className="md:col-span-2 overflow-hidden rounded-[1.5rem] border border-[#2D8A6A]/15 bg-white">
-                      <img src={previewImage} alt="Event preview" className="h-60 w-full object-cover" />
+                      {isVideoMedia(form.image, previewImage) ? (
+                        <video src={previewImage} controls playsInline preload="metadata" className="h-60 w-full bg-black object-contain" />
+                      ) : (
+                        <img src={previewImage} alt="Event preview" className="h-60 w-full object-cover" />
+                      )}
                     </div>
                   ) : null}
                   <div className="md:col-span-2 flex flex-wrap gap-3">

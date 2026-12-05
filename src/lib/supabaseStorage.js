@@ -46,17 +46,17 @@ function splitStoredPath(storedPath) {
   };
 }
 
-function validateUploadSize(file) {
+function validateUploadSize(file, maxBytes = STORAGE_SAFE_UPLOAD_MAX_BYTES) {
   const size = Number(file?.size || 0);
-  if (size > STORAGE_SAFE_UPLOAD_MAX_BYTES) {
-    throw new Error(`File is too large. Please upload a file smaller than ${formatUploadLimit()}.`);
+  if (size > maxBytes) {
+    throw new Error(`File is too large. Please upload a file smaller than ${formatUploadLimit(maxBytes)}.`);
   }
 }
 
-async function throwSupabaseUploadError(response) {
+async function throwSupabaseUploadError(response, maxBytes = STORAGE_SAFE_UPLOAD_MAX_BYTES) {
   const errorText = await response.text();
   if (errorText.includes('"code":"EntityTooLarge"') || errorText.includes('"statusCode":"413"')) {
-    throw new Error(`File is too large for storage. Please upload a file smaller than ${formatUploadLimit()}.`);
+    throw new Error(`File is too large for storage. Please upload a file smaller than ${formatUploadLimit(maxBytes)}.`);
   }
   throw new Error(`Supabase upload failed: ${errorText}`);
 }
@@ -155,8 +155,8 @@ async function uploadHomeworkSubmissions({ homeworkId, files = [] }) {
   return uploaded;
 }
 
-export async function uploadAdmissionDocument({ applicationId, documentType, file }) {
-  validateUploadSize(file);
+export async function uploadAdmissionDocument({ applicationId, documentType, file, maxBytes = STORAGE_SAFE_UPLOAD_MAX_BYTES }) {
+  validateUploadSize(file, maxBytes);
   const { url, serviceRoleKey, bucket } = getAdmissionSupabaseConfig();
   const safeApplicationId = sanitizeFilename(applicationId);
   const safeDocumentType = sanitizeFilename(documentType || "document");
@@ -179,7 +179,7 @@ export async function uploadAdmissionDocument({ applicationId, documentType, fil
   });
 
   if (!response.ok) {
-    await throwSupabaseUploadError(response);
+    await throwSupabaseUploadError(response, maxBytes);
   }
 
   return {

@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { createSignedAdmissionDocumentUrl, uploadAdmissionDocument } from "@/lib/supabaseStorage";
+import { PUBLIC_EVENT_VIDEO_MAX_BYTES, STORAGE_SAFE_UPLOAD_MAX_BYTES, formatUploadLimit } from "@/lib/uploadLimits";
 import { buildPublicEventCalendarSchedule, parsePublicEventDays, cleanText, formatEventLifecycleStatus, parsePakistanDateTime } from "@/lib/publicEvents";
 import { createCalendarPublicEvent } from "@/lib/googleCalendar";
 
@@ -214,6 +215,11 @@ export async function POST(request) {
     const registrationDeadlineDate = cleanText(formData.get("registrationDeadlineDate"));
     const registrationDeadlineTime = cleanText(formData.get("registrationDeadlineTime"));
     const file = formData.get("image");
+    const preUploadedBucket = cleanText(formData.get("imageBucket"));
+    const preUploadedObjectPath = cleanText(formData.get("imageObjectPath"));
+    const preUploadedStoredPath = cleanText(formData.get("imageStoredPath"));
+    const requestedEventId = cleanText(formData.get("eventId"));
+    const hasPreUploadedMedia = Boolean(preUploadedBucket && preUploadedObjectPath && preUploadedStoredPath);
     let registrationFormSchema = [];
     try {
       const rawSchema = formData.get("registrationFormSchema");
@@ -226,7 +232,29 @@ export async function POST(request) {
     if (!eventCategory) return json("Event category is required.", 400);
     if (!title) return json("Event name is required.", 400);
     if (!description) return json("Event description is required.", 400);
-    if (!(file instanceof File) || file.size <= 0) return json("Event image is required.", 400);
+    if (!hasPreUploadedMedia && (!(file instanceof File) || file.size <= 0)) {
+      return json("Event image or video is required.", 400);
+    }
+
+    let uploadMaxBytes = STORAGE_SAFE_UPLOAD_MAX_BYTES;
+    if (file instanceof File && file.size > 0) {
+      const mime = String(file.type || "").toLowerCase();
+      const name = String(file.name || "");
+      const isVideo = mime.startsWith("video/") || /\.(mp4|webm|ogg|mov|m4v|avi|mkv)$/i.test(name);
+      const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(name);
+      if (!isVideo && !isImage) {
+        return json("Please select a valid image or video file.", 400);
+      }
+      uploadMaxBytes = isVideo ? PUBLIC_EVENT_VIDEO_MAX_BYTES : STORAGE_SAFE_UPLOAD_MAX_BYTES;
+      if (file.size > uploadMaxBytes) {
+        return json(
+          isVideo
+            ? `Video file size must be ${formatUploadLimit(PUBLIC_EVENT_VIDEO_MAX_BYTES)} or less.`
+            : `Image file size must be ${formatUploadLimit(STORAGE_SAFE_UPLOAD_MAX_BYTES)} or less.`,
+          400
+        );
+      }
+    }
     if (!startDate || !endDate || !startTime || !endTime) {
       return json("Event start and end date/time are required.", 400);
     }
@@ -252,11 +280,20 @@ export async function POST(request) {
       return json("A valid registration deadline is required.", 400);
     }
 
-    const eventId = crypto.randomUUID();
-    const upload = await uploadAdmissionDocument({
+    const eventId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestedEventId)
+      ? requestedEventId
+      : crypto.randomUUID();
+    const upload = hasPreUploadedMedia
+      ? {
+          bucket: preUploadedBucket,
+          objectPath: preUploadedObjectPath,
+          storedPath: preUploadedStoredPath,
+        }
+      : await uploadAdmissionDocument({
       applicationId: eventId,
       documentType: "public_event_image",
       file,
+      maxBytes: uploadMaxBytes,
     });
 
     await ensurePublicEventsColumns();

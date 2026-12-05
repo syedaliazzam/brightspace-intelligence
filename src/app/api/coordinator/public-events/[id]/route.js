@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { uploadAdmissionDocument } from "@/lib/supabaseStorage";
+import { PUBLIC_EVENT_VIDEO_MAX_BYTES, STORAGE_SAFE_UPLOAD_MAX_BYTES, formatUploadLimit } from "@/lib/uploadLimits";
 import { buildPublicEventCalendarSchedule, parsePublicEventDays, cleanText, parsePakistanDateTime } from "@/lib/publicEvents";
 import { createCalendarPublicEvent, updateCalendarLectureEvent } from "@/lib/googleCalendar";
 
@@ -110,6 +111,10 @@ export async function PATCH(request, context) {
       const registrationDeadlineDate = cleanText(formData.get("registrationDeadlineDate"));
       const registrationDeadlineTime = cleanText(formData.get("registrationDeadlineTime"));
       const file = formData.get("image");
+      const preUploadedBucket = cleanText(formData.get("imageBucket"));
+      const preUploadedObjectPath = cleanText(formData.get("imageObjectPath"));
+      const preUploadedStoredPath = cleanText(formData.get("imageStoredPath"));
+      const hasPreUploadedMedia = Boolean(preUploadedBucket && preUploadedObjectPath && preUploadedStoredPath);
       let registrationFormSchema = [];
       if (eventType !== "physical") {
         try {
@@ -163,11 +168,34 @@ export async function PATCH(request, context) {
       if (!event?.id) return json("Event not found.", 404);
 
       let upload = null;
-      if (file instanceof File && file.size > 0) {
+      if (hasPreUploadedMedia) {
+        upload = {
+          bucket: preUploadedBucket,
+          objectPath: preUploadedObjectPath,
+          storedPath: preUploadedStoredPath,
+        };
+      } else if (file instanceof File && file.size > 0) {
+        const mime = String(file.type || "").toLowerCase();
+        const name = String(file.name || "");
+        const isVideo = mime.startsWith("video/") || /\.(mp4|webm|ogg|mov|m4v|avi|mkv)$/i.test(name);
+        const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(name);
+        if (!isVideo && !isImage) {
+          return json("Please select a valid image or video file.", 400);
+        }
+        const uploadMaxBytes = isVideo ? PUBLIC_EVENT_VIDEO_MAX_BYTES : STORAGE_SAFE_UPLOAD_MAX_BYTES;
+        if (file.size > uploadMaxBytes) {
+          return json(
+            isVideo
+              ? `Video file size must be ${formatUploadLimit(PUBLIC_EVENT_VIDEO_MAX_BYTES)} or less.`
+              : `Image file size must be ${formatUploadLimit(STORAGE_SAFE_UPLOAD_MAX_BYTES)} or less.`,
+            400
+          );
+        }
         upload = await uploadAdmissionDocument({
           applicationId: id,
           documentType: "public_event_image",
           file,
+          maxBytes: uploadMaxBytes,
         });
       }
 
