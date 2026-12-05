@@ -124,7 +124,7 @@ export default function MonthlyPlanSlider() {
   }, []);
 
   const images = plans.flatMap((p) => (Array.isArray(p?.image_urls) ? p.image_urls : []));
-  const isVideoSource = (value = "") => /^data:video\//i.test(String(value || "")) || /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(String(value || ""));
+  const isVideoSource = (value = "") => /^data:video\//i.test(String(value || "")) || /\.(mp4|webm|ogg|mov|m4v|avi|mkv)(\?.*)?$/i.test(String(value || ""));
   const buildPreviewUrl = (value) => {
     const text = String(value || "").trim();
     if (!text) return "";
@@ -275,7 +275,7 @@ export default function MonthlyPlanSlider() {
                 <div className="relative flex h-[300px] w-full items-center justify-center overflow-hidden sm:h-[360px] lg:h-[420px]">
                   {isVideoSource(img) ? (
                     <video
-                      src={buildPreviewUrl(img)}
+                      src={`${buildPreviewUrl(img)}#t=0.1`}
                       className="max-h-full max-w-full h-auto w-auto object-contain transition-transform duration-500 group-hover/card:scale-[1.02]"
                       controls
                       playsInline
@@ -338,16 +338,21 @@ export default function MonthlyPlanSlider() {
               className="mx-auto w-full max-w-4xl rounded-3xl border border-emerald/12 bg-white p-4 shadow-[0_28px_60px_rgba(13,59,46,0.25)] sm:p-6"
             >
               <div className="flex items-start justify-between mb-4">
-                <h3 className="text-lg font-semibold text-emerald-deep">Plan Image</h3>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C9A227]">Monthly Plan</p>
+                  <h3 className="mt-1 text-lg font-semibold text-emerald-deep">
+                    {isVideoSource(previewImage) ? "Plan Video" : "Plan Image"}
+                  </h3>
+                </div>
                 <button
                   onClick={() => setPreviewImage(null)}
-                  className="rounded-full text-emerald/70 hover:text-emerald-deep transition-colors"
+                  className="rounded-xl border border-[#2D8A6A]/20 bg-[#FAF7F0] p-1.5 text-[#063F32] transition hover:bg-[#F1EADC]"
                   aria-label="Close"
                 >
-                  <X size={28} />
+                  <X size={22} />
                 </button>
               </div>
-            <div className="rounded-2xl overflow-hidden">
+              <div className="overflow-hidden rounded-2xl border border-[#2D8A6A]/15 bg-[#FAF7F0]">
                 {isVideoSource(previewImage) ? (
                   <video
                     src={buildPreviewUrl(previewImage)}

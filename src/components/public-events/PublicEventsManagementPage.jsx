@@ -947,7 +947,7 @@ export default function PublicEventsManagementPage({
                 {selected.image_url ? (
                   <div className="overflow-hidden rounded-[1.5rem] border border-[#2D8A6A]/10 bg-white">
                     {isVideoMedia(selected.image_url, selected.image_stored_path) ? (
-                      <video src={selected.image_url} controls playsInline preload="metadata" className="max-h-72 w-full bg-black object-contain" />
+                      <video src={selected.image_url.includes("#") ? selected.image_url : `${selected.image_url}#t=0.1`} controls playsInline preload="metadata" className="max-h-72 w-full bg-[#FAF7F0] object-contain" />
                     ) : (
                       <img src={selected.image_url} alt={selected.title} className="h-32 w-full object-cover sm:h-36" />
                     )}
@@ -1476,7 +1476,7 @@ export default function PublicEventsManagementPage({
                   {editPreviewImage ? (
                     <div className="md:col-span-2 overflow-hidden rounded-[1.5rem] border border-[#2D8A6A]/15 bg-white">
                       {isVideoMedia(editForm.image || editPreviewImage, !editForm.image ? editingItem?.image_stored_path : "") ? (
-                        <video src={editPreviewImage} controls playsInline preload="metadata" className="h-60 w-full bg-black object-contain" />
+                        <video src={editPreviewImage.includes("#") ? editPreviewImage : `${editPreviewImage}#t=0.1`} controls playsInline preload="metadata" className="h-60 w-full bg-[#FAF7F0] object-contain" />
                       ) : (
                         <img src={editPreviewImage} alt="Event preview" className="h-60 w-full object-cover" />
                       )}
@@ -1664,7 +1664,7 @@ export default function PublicEventsManagementPage({
                   {previewImage ? (
                     <div className="md:col-span-2 overflow-hidden rounded-[1.5rem] border border-[#2D8A6A]/15 bg-white">
                       {isVideoMedia(form.image, previewImage) ? (
-                        <video src={previewImage} controls playsInline preload="metadata" className="h-60 w-full bg-black object-contain" />
+                        <video src={previewImage.includes("#") ? previewImage : `${previewImage}#t=0.1`} controls playsInline preload="metadata" className="h-60 w-full bg-[#FAF7F0] object-contain" />
                       ) : (
                         <img src={previewImage} alt="Event preview" className="h-60 w-full object-cover" />
                       )}

@@ -138,7 +138,7 @@ function MonthlyPlanMediaTile({ item, index, total, onMoveUp, onMoveDown, onRemo
 
   return (
     <div className="overflow-hidden rounded-2xl border border-[#2D8A6A]/10 bg-white shadow-sm">
-      <div className="relative h-28 w-full overflow-hidden bg-[#0D3B2E]">
+      <div className="relative h-28 w-full overflow-hidden bg-[#FAF7F0]">
         {previewSrc && !previewFailed && !video ? (
           <img
             src={previewSrc}
@@ -150,7 +150,7 @@ function MonthlyPlanMediaTile({ item, index, total, onMoveUp, onMoveDown, onRemo
           />
         ) : previewSrc && !previewFailed && video ? (
           <video
-            src={previewSrc}
+            src={previewSrc.includes("#") ? previewSrc : `${previewSrc}#t=0.1`}
             className="h-full w-full object-cover"
             muted
             playsInline
@@ -165,7 +165,7 @@ function MonthlyPlanMediaTile({ item, index, total, onMoveUp, onMoveDown, onRemo
           </div>
         )}
         {video ? (
-          <div className="absolute bottom-2 left-2 rounded-full bg-black/70 px-2 py-1 text-[10px] font-semibold text-white shadow-sm">
+          <div className="absolute bottom-2 left-2 rounded-full border border-[#E4C766]/40 bg-[#0D5C48]/95 px-2.5 py-0.5 text-[10px] font-semibold text-[#FFF5D6] shadow-sm">
             Video
           </div>
         ) : null}
@@ -859,10 +859,15 @@ export default function PlanForMonthClient({
           <div onClick={() => setPreviewImage("")} className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto bg-[#063F32]/80 px-4 py-6 backdrop-blur-sm">
             <div onClick={(e) => e.stopPropagation()} className="mx-auto mt-6 w-full max-w-4xl rounded-[2rem] border border-[#2D8A6A]/15 bg-white p-4 shadow-[0_24px_80px_-36px_rgba(13,59,46,0.22)] sm:p-6 max-h-[90vh] overflow-auto">
             <div className="flex items-start justify-between mb-4">
-              <h3 className="text-lg font-semibold text-[#063F32]">Plan Image</h3>
-              <button onClick={() => setPreviewImage("")} className="rounded-full text-[#245C4F] hover:text-[#063F32] text-xl">×</button>
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[#C9A227]">Monthly Plan</p>
+                <h3 className="mt-1 text-lg font-semibold text-[#063F32]">
+                  {isVideoSource(previewImage) ? "Plan Video" : "Plan Image"}
+                </h3>
+              </div>
+              <button onClick={() => setPreviewImage("")} className="rounded-xl border border-[#2D8A6A]/20 bg-[#FAF7F0] px-3 py-1 text-lg font-semibold text-[#063F32] transition hover:bg-[#F1EADC]">×</button>
             </div>
-            <div className="rounded-xl overflow-hidden bg-[#F1EADC]">
+            <div className="overflow-hidden rounded-xl border border-[#2D8A6A]/15 bg-[#FAF7F0]">
               {isVideoSource(previewImage) ? (
                 <video src={buildPreviewUrl(previewImage)} className="w-full h-auto max-h-[80vh] object-contain" controls playsInline />
               ) : (

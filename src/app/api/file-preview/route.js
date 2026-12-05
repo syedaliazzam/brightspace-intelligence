@@ -37,6 +37,14 @@ export async function GET(request) {
     }
 
     const bypassDataCache = shouldBypassDataCache(storedPath);
+    if (bypassDataCache || request.headers.get("range")) {
+      return NextResponse.redirect(signedUrl, {
+        status: 307,
+        headers: {
+          "cache-control": "private, no-store, max-age=0",
+        },
+      });
+    }
     const upstream = await fetch(signedUrl, { cache: "no-store" });
     if (!upstream.ok || !upstream.body) {
       return new NextResponse("Unable to load file.", { status: upstream.status || 502 });
@@ -67,6 +75,14 @@ export async function GET(request) {
   }
 
   const bypassDataCache = shouldBypassDataCache(parsedUrl.pathname);
+  if (bypassDataCache || request.headers.get("range")) {
+    return NextResponse.redirect(parsedUrl.toString(), {
+      status: 307,
+      headers: {
+        "cache-control": "private, no-store, max-age=0",
+      },
+    });
+  }
   const upstream = await fetch(parsedUrl.toString(), { cache: "no-store" });
   if (!upstream.ok || !upstream.body) {
     return new NextResponse("Unable to load file.", { status: upstream.status || 502 });
