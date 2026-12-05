@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, FileImage, FileVideo, Plus } from "lucide-react";
 import ClientPortal from "@/components/shared/ClientPortal";
 import PaginationControls from "@/components/teacher/PaginationControls";
-import { STORAGE_SAFE_UPLOAD_MAX_BYTES, formatUploadLimit } from "@/lib/uploadLimits";
+import { MONTHLY_PLAN_VIDEO_MAX_BYTES, STORAGE_SAFE_UPLOAD_MAX_BYTES, formatUploadLimit } from "@/lib/uploadLimits";
 
 const MONTHLY_PLANS_CACHE_KEY = "monthly-plans:list:v1";
 const MONTHLY_PLANS_CACHE_TTL_MS = 60 * 1000;
@@ -77,23 +77,27 @@ function buildPreviewUrl(value) {
   return `/api/file-preview?path=${encodeURIComponent(text)}`;
 }
 
-function getMonthlyPlanFileLimitMessage(file, maxBytes = STORAGE_SAFE_UPLOAD_MAX_BYTES) {
-  const isVideo = String(file?.type || "").toLowerCase().startsWith("video/");
-  const label = isVideo ? "video" : "image";
-  return `The selected ${label} is too large. Please use a file smaller than ${formatUploadLimit(maxBytes)}.`;
-}
-
-function getOversizedMonthlyPlanFile(files = [], maxBytes = STORAGE_SAFE_UPLOAD_MAX_BYTES) {
-  return (Array.isArray(files) ? files : []).find((file) => isFileLike(file) && file.size > maxBytes) || null;
-}
-
 function isVideoSourceValue(value = "") {
   if (isFileLike(value)) {
     const mime = String(value.type || "").toLowerCase();
     if (mime.startsWith("video/")) return true;
-    return /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(String(value.name || ""));
+    return /\.(mp4|webm|ogg|mov|m4v|avi|mkv)(\?.*)?$/i.test(String(value.name || ""));
   }
-  return /^data:video\//i.test(String(value || "")) || /\.(mp4|webm|ogg|mov|m4v)(\?.*)?$/i.test(String(value || ""));
+  return /^data:video\//i.test(String(value || "")) || /\.(mp4|webm|ogg|mov|m4v|avi|mkv)(\?.*)?$/i.test(String(value || ""));
+}
+
+function getMonthlyPlanFileLimitBytes(file) {
+  return isVideoSourceValue(file) ? MONTHLY_PLAN_VIDEO_MAX_BYTES : STORAGE_SAFE_UPLOAD_MAX_BYTES;
+}
+
+function getMonthlyPlanFileLimitMessage(file, maxBytes = getMonthlyPlanFileLimitBytes(file)) {
+  const isVideo = isVideoSourceValue(file);
+  const label = isVideo ? "video" : "image";
+  return `The selected ${label} is too large. Please use a file smaller than ${formatUploadLimit(maxBytes)}.`;
+}
+
+function getOversizedMonthlyPlanFile(files = []) {
+  return (Array.isArray(files) ? files : []).find((file) => isFileLike(file) && file.size > getMonthlyPlanFileLimitBytes(file)) || null;
 }
 
 function MonthlyPlanLightMediaTile({ item, index }) {
@@ -210,8 +214,9 @@ function MonthlyPlanMediaTile({ item, index, total, onMoveUp, onMoveDown, onRemo
 }
 
 async function uploadMonthlyPlanAsset(file) {
-  if (isFileLike(file) && file.size > STORAGE_SAFE_UPLOAD_MAX_BYTES) {
-    throw new Error(getMonthlyPlanFileLimitMessage(file, STORAGE_SAFE_UPLOAD_MAX_BYTES));
+  const maxBytes = getMonthlyPlanFileLimitBytes(file);
+  if (isFileLike(file) && file.size > maxBytes) {
+    throw new Error(getMonthlyPlanFileLimitMessage(file, maxBytes));
   }
 
   const signedResponse = await fetch("/api/monthly-plans/upload-url", {
@@ -241,7 +246,7 @@ async function uploadMonthlyPlanAsset(file) {
       uploadResponse.status === 413 ||
       /EntityTooLarge|Payload too large|object exceeded the maximum allowed size/i.test(text)
     ) {
-      throw new Error(getMonthlyPlanFileLimitMessage(file, STORAGE_SAFE_UPLOAD_MAX_BYTES));
+      throw new Error(getMonthlyPlanFileLimitMessage(file, maxBytes));
     }
 
     let parsedMessage = "";
@@ -271,7 +276,7 @@ export default function PlanForMonthClient({
   disableCache = false,
 }) {
   const MAX_IMAGE_BYTES = STORAGE_SAFE_UPLOAD_MAX_BYTES;
-  const MAX_VIDEO_BYTES = STORAGE_SAFE_UPLOAD_MAX_BYTES;
+  const MAX_VIDEO_BYTES = MONTHLY_PLAN_VIDEO_MAX_BYTES;
   const [form, setForm] = useState({ name: "", startDate: "", endDate: "", images: [] });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -368,9 +373,28 @@ export default function PlanForMonthClient({
     return visiblePlans.slice(start, start + PAGE_SIZE);
   }, [safePage, visiblePlans]);
 
+  const filterSelectableMediaFiles = (files) => {
+    const allowedFiles = [];
+    let rejectionMessage = "";
+    for (const file of files) {
+      const isVideo = isVideoSourceValue(file);
+      const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+      if (file.size > maxBytes) {
+        rejectionMessage = getMonthlyPlanFileLimitMessage(file, maxBytes);
+        continue;
+      }
+      allowedFiles.push(file);
+    }
+    setMessage(rejectionMessage);
+    return allowedFiles;
+  };
+
   const handleImageChange = (e) => {
-    const files = Array.from(e.target.files || []);
-    setForm((p) => ({ ...p, images: [...p.images, ...files] }));
+    const allowedFiles = filterSelectableMediaFiles(Array.from(e.target.files || []));
+    if (allowedFiles.length) {
+      setForm((p) => ({ ...p, images: [...p.images, ...allowedFiles] }));
+    }
+    e.target.value = "";
   };
 
   function openEdit(plan) {
@@ -414,21 +438,7 @@ export default function PlanForMonthClient({
   }
 
   const handleEditImageChange = (e) => {
-    const files = Array.from(e.target.files || []);
-    const allowedFiles = [];
-    for (const file of files) {
-      const isVideo = String(file?.type || "").toLowerCase().startsWith("video/");
-      const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
-      if (file.size > maxBytes) {
-        setMessage(
-          isVideo
-            ? `One selected video is too large to upload. Please choose a file smaller than ${formatUploadLimit(maxBytes)}.`
-            : `One selected image is too large to upload. Please choose a file smaller than ${formatUploadLimit(maxBytes)}.`
-        );
-        continue;
-      }
-      allowedFiles.push(file);
-    }
+    const allowedFiles = filterSelectableMediaFiles(Array.from(e.target.files || []));
     if (allowedFiles.length) {
       setEditForm((p) => ({ ...p, images: [...p.images, ...allowedFiles] }));
     }
@@ -445,9 +455,9 @@ export default function PlanForMonthClient({
       setMessage("Please fill all fields");
       return;
     }
-    const oversized = getOversizedMonthlyPlanFile(editForm.images, MAX_VIDEO_BYTES);
+    const oversized = getOversizedMonthlyPlanFile(editForm.images);
     if (oversized) {
-      setMessage(getMonthlyPlanFileLimitMessage(oversized, MAX_VIDEO_BYTES));
+      setMessage(getMonthlyPlanFileLimitMessage(oversized));
       return;
     }
     setSaving(true);
@@ -509,9 +519,9 @@ export default function PlanForMonthClient({
       setMessage("Please fill all fields");
       return;
     }
-    const oversized = getOversizedMonthlyPlanFile(form.images, MAX_VIDEO_BYTES);
+    const oversized = getOversizedMonthlyPlanFile(form.images);
     if (oversized) {
-      setMessage(getMonthlyPlanFileLimitMessage(oversized, MAX_VIDEO_BYTES));
+      setMessage(getMonthlyPlanFileLimitMessage(oversized));
       return;
     }
 
@@ -655,7 +665,7 @@ export default function PlanForMonthClient({
 
               <div>
                 <label className="block text-sm font-semibold text-[#245C4F]">Upload Images or Videos</label>
-                <p className="mt-1 text-xs text-[#245C4F]">Maximum file size: {formatUploadLimit(MAX_VIDEO_BYTES)} per image or video.</p>
+                <p className="mt-1 text-xs text-[#245C4F]">Maximum file size: {formatUploadLimit(MAX_IMAGE_BYTES)} per image, {formatUploadLimit(MAX_VIDEO_BYTES)} per video.</p>
                 <label className="mt-2 flex cursor-pointer items-center justify-between rounded-2xl border border-[#2D8A6A]/20 bg-[#FAF7F0] px-4 py-3 text-sm font-medium text-[#063F32]">
                   <span>{editForm.images.length > 0 ? `${editForm.images.length} file(s) selected` : "Choose files"}</span>
                   <span className="rounded-full bg-[#EAF6EF] px-3 py-1 text-xs font-semibold text-[#0D5C48]">Browse</span>
@@ -677,6 +687,12 @@ export default function PlanForMonthClient({
                   </div>
                 )}
               </div>
+
+              {message ? (
+                <div className="rounded-2xl border border-rose-200 bg-[linear-gradient(180deg,#FFF6F5_0%,#FDEDEC_100%)] px-4 py-3 text-sm font-medium text-rose-700 shadow-[0_12px_30px_-20px_rgba(190,24,93,0.35)]">
+                  {message}
+                </div>
+              ) : null}
 
               <div className="flex justify-end gap-3">
                 <button type="button" onClick={closeEdit} className="rounded-2xl border px-4 py-2 text-sm">Cancel</button>
@@ -717,7 +733,7 @@ export default function PlanForMonthClient({
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-[#245C4F]">Upload Images or Videos</label>
-                  <p className="mt-1 text-xs text-[#245C4F]">Maximum file size: {formatUploadLimit(MAX_VIDEO_BYTES)} per image or video.</p>
+                  <p className="mt-1 text-xs text-[#245C4F]">Maximum file size: {formatUploadLimit(MAX_IMAGE_BYTES)} per image, {formatUploadLimit(MAX_VIDEO_BYTES)} per video.</p>
                   <label className="mt-2 flex cursor-pointer items-center justify-between rounded-2xl border border-[#2D8A6A]/20 bg-[#FAF7F0] px-4 py-3 text-sm font-medium text-[#063F32] transition hover:border-[#2D8A6A] hover:bg-white">
                     <span>{form.images.length > 0 ? `${form.images.length} file(s) selected` : "Choose files"}</span>
                     <span className="rounded-full bg-[#EAF6EF] px-3 py-1 text-xs font-semibold text-[#0D5C48]">Browse</span>
