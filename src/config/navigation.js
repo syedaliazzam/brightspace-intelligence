@@ -34,6 +34,8 @@ export const dashboardNavigation = {
     { label: "Sent Emails", href: "/superadmin/sent-emails" },
     { label: "Custom Emails", href: "/superadmin/custom-emails" },
     { label: "FAQs", href: "/superadmin/faqs" },
+    { label: "Add Event Links", href: "/superadmin/event-material" },
+    { label: "Add Activities", href: "/superadmin/activities" },
   ],
   admin: [
     { label: "Dashboard", href: "/admin/dashboard" },
@@ -98,6 +100,8 @@ export const dashboardNavigation = {
     { label: "Admin", href: "/coordinator/admin" },
     { label: "Careers Applications", href: "/coordinator/careers-applications" },
     { label: "Custom Emails", href: "/coordinator/custom-emails" },
+    { label: "Add Event Links", href: "/coordinator/event-material" },
+    { label: "Add Activities", href: "/coordinator/activities" },
   ],
   teacher: [
     { label: "Dashboard", href: "/teacher/dashboard" },

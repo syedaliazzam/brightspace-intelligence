@@ -53,6 +53,8 @@ function getIconForLabel(label) {
   if (key.includes("teacher create") || key.includes("create teacher")) return UserPlus;
   if (key.includes("interested students")) return Users;
   if (key.includes("public events")) return CalendarRange;
+  if (key.includes("event material") || key.includes("event links")) return CalendarRange;
+  if (key.includes("add activities")) return ClipboardList;
   if (key.includes("event registrations")) return ClipboardList;
   if (key.includes("admission records") || key.includes("registration")) return ClipboardList;
   if (key.includes("fee management")) return Wallet;
