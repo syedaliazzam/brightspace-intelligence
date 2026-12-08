@@ -341,12 +341,19 @@ export async function POST(request) {
     const baseAmount = Number(body?.baseAmount || 0);
     const lateFeeAmount = 0;
     const paymentMethodId = normalizeText(body?.paymentMethodId);
+    const hasSelectedStudentIds = Array.isArray(body?.selectedStudentIds);
+    const selectedStudentIds = hasSelectedStudentIds
+      ? [...new Set(body.selectedStudentIds.map((item) => normalizeText(String(item || ""))).filter(Boolean))]
+      : null;
     const studentDiscounts = body?.studentDiscounts && typeof body.studentDiscounts === "object" && !Array.isArray(body.studentDiscounts)
       ? body.studentDiscounts
       : {};
 
     if (!classId) return json("Class is required.", 400);
     if (!Number.isFinite(baseAmount) || baseAmount <= 0) return json("Base monthly fee is required.", 400);
+    if (hasSelectedStudentIds && !selectedStudentIds.length) {
+      return json("Please select at least one student.", 400);
+    }
 
     const [classRow] = await prisma.$queryRaw`
       SELECT id::text AS id, COALESCE(NULLIF(class_level, ''), title) AS title
@@ -391,6 +398,15 @@ export async function POST(request) {
 
     if (!students.length) return json("No verified students found in this class.", 400);
 
+    const selectedStudentIdSet = selectedStudentIds ? new Set(selectedStudentIds) : null;
+    const targetStudents = selectedStudentIdSet
+      ? students.filter((student) => selectedStudentIdSet.has(student.student_id))
+      : students;
+
+    if (!targetStudents.length) {
+      return json("No matching selected students found in this class.", 400);
+    }
+
     const batchId = crypto.randomUUID();
     const batchNo = `RFB-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, "0")}-${String(Date.now()).slice(-6)}`;
     const createdRows = [];
@@ -415,13 +431,13 @@ export async function POST(request) {
         INSERT INTO regular_monthly_fee_batches (
           id, batch_no, class_id, month_label, due_date, base_amount, late_fee_amount, student_count, total_amount, status, created_by, created_at, updated_at
         ) VALUES (
-          ${batchId}::uuid, ${batchNo}, ${classId}::uuid, ${monthLabel || null}, ${dueDate}::date, ${baseAmount}, ${lateFeeAmount}, ${students.length}, 0, 'active', ${session.user.id}::uuid, NOW(), NOW()
+          ${batchId}::uuid, ${batchNo}, ${classId}::uuid, ${monthLabel || null}, ${dueDate}::date, ${baseAmount}, ${lateFeeAmount}, ${targetStudents.length}, 0, 'active', ${session.user.id}::uuid, NOW(), NOW()
         )
       `;
 
       let batchTotalPayable = 0;
 
-      for (const student of students) {
+      for (const student of targetStudents) {
         const voucherNo = `${getVoucherPrefix(new Date())}-${padSequence(voucherSequence)}`;
         voucherSequence += 1;
         const discountAmount = Math.max(0, Math.min(baseAmount, Number(studentDiscounts[student.student_id] || 0)));
@@ -583,7 +599,7 @@ export async function POST(request) {
       batchId,
       batchNo,
       classTitle: classRow.title,
-      count: students.length,
+      count: targetStudents.length,
       items: createdRows,
     });
   } catch (error) {

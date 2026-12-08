@@ -37,6 +37,7 @@ export default function RegularFeeVouchersPage() {
   const [paymentMethods, setPaymentMethods] = useState([]);
   const [studentsByClass, setStudentsByClass] = useState({});
   const [studentDiscounts, setStudentDiscounts] = useState({});
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
   const [form, setForm] = useState({ classId: "", dueDate: "", monthLabel: "", baseAmount: "", paymentMethodId: "" });
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -92,6 +93,28 @@ export default function RegularFeeVouchersPage() {
 
   const selectedClass = useMemo(() => classes.find((item) => item.id === form.classId), [classes, form.classId]);
   const selectedClassStudents = useMemo(() => studentsByClass[form.classId] || [], [form.classId, studentsByClass]);
+  const selectedStudentIdSet = useMemo(() => new Set(selectedStudentIds), [selectedStudentIds]);
+  const allSelectedStudents = useMemo(
+    () =>
+      selectedClassStudents.length > 0 &&
+      selectedClassStudents.every((student) => selectedStudentIdSet.has(student.student_id)),
+    [selectedClassStudents, selectedStudentIdSet]
+  );
+  const generatedVouchersByStudent = useMemo(() => {
+    const normalizedMonth = String(form.monthLabel || "").trim().toLowerCase();
+    if (!form.classId || !normalizedMonth) return {};
+    return history.reduce((acc, batch) => {
+      if (String(batch.class_id || "") !== form.classId) return acc;
+      if (String(batch.month_label || "").trim().toLowerCase() !== normalizedMonth) return acc;
+      for (const item of Array.isArray(batch.items) ? batch.items : []) {
+        const sid = String(item.student_id || "");
+        if (!sid || !item.voucher_no) continue;
+        if (!acc[sid]) acc[sid] = [];
+        if (!acc[sid].includes(item.voucher_no)) acc[sid].push(item.voucher_no);
+      }
+      return acc;
+    }, {});
+  }, [form.classId, form.monthLabel, history]);
 
   function handleClassChange(value) {
     const nextClass = classes.find((item) => item.id === value) || null;
@@ -109,6 +132,26 @@ export default function RegularFeeVouchersPage() {
       baseAmount: nextClass?.regular_fee_amount ? String(nextClass.regular_fee_amount) : "",
     }));
     setStudentDiscounts(defaultDiscounts);
+    setSelectedStudentIds([]);
+  }
+
+  function toggleStudentSelection(studentId) {
+    if (!studentId) return;
+    setSelectedStudentIds((current) =>
+      current.includes(studentId)
+        ? current.filter((id) => id !== studentId)
+        : [...current, studentId]
+    );
+  }
+
+  function toggleAllStudents() {
+    if (allSelectedStudents) {
+      setSelectedStudentIds([]);
+      return;
+    }
+    setSelectedStudentIds(
+      selectedClassStudents.map((student) => student.student_id).filter(Boolean)
+    );
   }
 
   function updateStudentDiscount(studentId, value) {
@@ -221,18 +264,23 @@ export default function RegularFeeVouchersPage() {
 
   async function submit(event) {
     event.preventDefault();
+    if (!selectedStudentIds.length) {
+      setError("Please select at least one student.");
+      return;
+    }
     setSubmitting(true);
     setError("");
     try {
-          const response = await fetch("/api/coordinator/regular-fee-vouchers", {
+      const response = await fetch("/api/coordinator/regular-fee-vouchers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, studentDiscounts }),
+        body: JSON.stringify({ ...form, studentDiscounts, selectedStudentIds }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data?.message || "Unable to create vouchers.");
       setForm({ classId: "", dueDate: "", monthLabel: "", baseAmount: "", paymentMethodId: "" });
       setStudentDiscounts({});
+      setSelectedStudentIds([]);
       await load();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Unable to create vouchers.");
@@ -341,16 +389,26 @@ export default function RegularFeeVouchersPage() {
                 <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
                   <div>
                     <p className="text-sm font-semibold text-[#063F32]">Student fee details</p>
-                    <p className="text-xs text-[#245C4F]">Add a discount only for students who need it in this monthly voucher.</p>
+                    <p className="text-xs text-[#245C4F]">Select the students to generate vouchers for, and add a discount only where needed.</p>
                   </div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C48]">
-                    {selectedClassStudents.length} students
+                    {selectedStudentIds.length} of {selectedClassStudents.length} selected
                   </p>
                 </div>
                 <div className="w-full max-w-full overflow-x-auto rounded-[1.5rem] border border-[#2D8A6A]/15 bg-white">
-                  <table className="min-w-[980px] w-full text-left text-sm">
+                  <table className="min-w-[1040px] w-full text-left text-sm">
                     <thead className="bg-[linear-gradient(180deg,#FAF7F0_0%,#F1EADC_100%)] text-xs uppercase tracking-[0.16em] text-[#0D5C48]">
                       <tr>
+                        <th className="w-12 px-4 py-3">
+                          <input
+                            type="checkbox"
+                            checked={allSelectedStudents}
+                            disabled={!selectedClassStudents.length}
+                            onChange={toggleAllStudents}
+                            aria-label="Select all students"
+                            className="h-4 w-4 rounded border-[#2D8A6A]/40 accent-[#0D5C48] cursor-pointer"
+                          />
+                        </th>
                         <th className="px-4 py-3">Student</th>
                         <th className="px-4 py-3">Parent</th>
                         <th className="px-4 py-3">Monthly Fee</th>
@@ -362,11 +420,27 @@ export default function RegularFeeVouchersPage() {
                     <tbody className="divide-y divide-[#F1EADC]">
                       {selectedClassStudents.length ? selectedClassStudents.map((student) => {
                         const discount = getStudentDiscount(student.student_id);
+                        const isSelected = selectedStudentIdSet.has(student.student_id);
+                        const generatedVouchers = generatedVouchersByStudent[student.student_id] || [];
                         return (
-                          <tr key={student.student_id}>
+                          <tr key={student.student_id} className={isSelected ? "bg-[#FAF7F0]/60" : undefined}>
+                            <td className="px-4 py-4">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleStudentSelection(student.student_id)}
+                                aria-label={`Select ${student.student_name || "student"}`}
+                                className="h-4 w-4 rounded border-[#2D8A6A]/40 accent-[#0D5C48] cursor-pointer"
+                              />
+                            </td>
                             <td className="px-4 py-4">
                               <p className="font-semibold text-[#063F32]">{student.student_name || "-"}</p>
                               <p className="mt-1 text-xs text-[#245C4F]">{student.student_email || student.parent_email || "-"}</p>
+                              {generatedVouchers.length ? (
+                                <span className="mt-1 inline-flex rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                  Generated: {generatedVouchers.join(", ")}
+                                </span>
+                              ) : null}
                             </td>
                             <td className="px-4 py-4 text-[#245C4F]">
                               <p>{student.parent_name || "-"}</p>
@@ -396,7 +470,7 @@ export default function RegularFeeVouchersPage() {
                         );
                       }) : (
                         <tr>
-                          <td colSpan={6} className="px-4 py-8 text-center text-[#245C4F]">
+                          <td colSpan={7} className="px-4 py-8 text-center text-[#245C4F]">
                             No verified students found for this class.
                           </td>
                         </tr>
@@ -407,7 +481,7 @@ export default function RegularFeeVouchersPage() {
               </div>
             ) : null}
             <div className="flex items-end justify-start md:col-span-2">
-              <button type="submit" disabled={submitting || !selectedClass} className="rounded-2xl bg-[#0D5C48] px-5 py-3 text-sm font-semibold text-[#FAF7F0] transition hover:bg-[#063F32] disabled:opacity-60">{submitting ? "Generating..." : "Generate vouchers"}</button>
+              <button type="submit" disabled={submitting || !selectedClass || !selectedStudentIds.length} className="rounded-2xl bg-[#0D5C48] px-5 py-3 text-sm font-semibold text-[#FAF7F0] transition hover:bg-[#063F32] disabled:opacity-60">{submitting ? "Generating..." : "Generate vouchers"}</button>
             </div>
           </form>
         </section>
