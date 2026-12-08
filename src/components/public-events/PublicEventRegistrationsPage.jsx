@@ -122,7 +122,44 @@ function isBuiltInRegistrationField(id) {
   return ["email", "whatsapp", "studentName", "studentNames", "parentName", "schoolName", "className", "notes"].includes(String(id || ""));
 }
 
-function getCustomFieldValue(item, fieldId) {
+function resolveRegistrationPhoneValue(item, fieldId = "whatsapp", fieldType = "") {
+  const values = parseCustomFieldValues(item?.custom_field_values);
+  const dbWhatsapp = String(item?.whatsapp || "").trim();
+  const rawFieldVal = values && typeof values === "object" ? values[fieldId] : undefined;
+  const rawStr = Array.isArray(rawFieldVal)
+    ? rawFieldVal.filter(Boolean).join(", ").trim()
+    : String(rawFieldVal ?? "").trim();
+  const explicitCodeRaw = String(
+    values?.[`${fieldId}CountryCode`] ||
+      values?.whatsappCountryCode ||
+      values?.countryCode ||
+      values?.country_code ||
+      ""
+  ).trim();
+  const explicitCode = explicitCodeRaw
+    ? (explicitCodeRaw.startsWith("+") ? explicitCodeRaw : `+${explicitCodeRaw}`)
+    : "";
+
+  if (rawStr.startsWith("+")) return rawStr;
+
+  const isWhatsappField = fieldId === "whatsapp";
+  const isTelField = isWhatsappField || fieldType === "tel";
+  if (!isTelField) return rawStr;
+
+  if (isWhatsappField) {
+    if (dbWhatsapp.startsWith("+")) return dbWhatsapp;
+    if (explicitCode && rawStr) return `${explicitCode} ${rawStr}`;
+    return rawStr || dbWhatsapp;
+  }
+
+  if (explicitCode && rawStr) return `${explicitCode} ${rawStr}`;
+  if (dbWhatsapp.startsWith("+") && rawStr && normalizePhoneDigits(dbWhatsapp).endsWith(normalizePhoneDigits(rawStr))) {
+    return dbWhatsapp;
+  }
+  return rawStr;
+}
+
+function getCustomFieldValue(item, fieldId, fieldType = "") {
   const values = parseCustomFieldValues(item?.custom_field_values);
   const fallbackValues = {
     email: item?.email,
@@ -134,13 +171,13 @@ function getCustomFieldValue(item, fieldId) {
     className: item?.class_input,
     notes: item?.notes,
   };
+  if (fieldId === "whatsapp" || fieldType === "tel") {
+    const phone = resolveRegistrationPhoneValue(item, fieldId, fieldType);
+    return phone ? phone : "-";
+  }
   let value = values && typeof values === "object" && values[fieldId] !== undefined
     ? values[fieldId]
     : fallbackValues[fieldId];
-  if (fieldId === "whatsapp" && value) {
-    const phone = String(value).trim();
-    value = phone.startsWith("+") ? phone : `+92 ${phone}`;
-  }
   if ((fieldId === "studentNames" || fieldId === "studentName") && typeof value === "string") {
     value = value.split(/\r?\n|,/).map((name) => name.trim()).filter(Boolean).join(", ");
   }
@@ -748,7 +785,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
   );
   const editHasConfiguredFields = editCustomFields.length > 0;
   const selectedDetailVisibleFields = useMemo(
-    () => selectedDetailFields.filter((field) => getCustomFieldValue(selected, field.id) !== "-"),
+    () => selectedDetailFields.filter((field) => getCustomFieldValue(selected, field.id, field.type) !== "-"),
     [selected, selectedDetailFields]
   );
   const selectedCreateEventCategory = normalizeEventCategory(selectedCreateEvent?.event_category || createForm.eventCategory || "");
@@ -799,11 +836,11 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
         const id = String(field.id || "").trim();
         if (!id || seen.has(id)) return;
         if (!hasConfiguredFields) {
-          const hasValue = filteredItems.some((item) => item.event_id === event.id && getCustomFieldValue(item, id) !== "-");
+          const hasValue = filteredItems.some((item) => item.event_id === event.id && getCustomFieldValue(item, id, field?.type) !== "-");
           if (!hasValue) return;
         }
         seen.add(id);
-        columns.push({ id, label: String(field.label || id) });
+        columns.push({ id, label: String(field.label || id), type: field.type || "" });
       });
     });
     return columns;
@@ -934,10 +971,18 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
     const hydratedCustomFieldValues = configuredFields.reduce((acc, field) => {
       const fieldId = String(field.id || "").trim();
       if (!fieldId) return acc;
+      if (fieldId === "whatsapp" || field.type === "tel") {
+        const resolvedPhone = resolveRegistrationPhoneValue(item, fieldId, field.type);
+        if (resolvedPhone) {
+          acc[fieldId] = resolvedPhone;
+          return acc;
+        }
+      }
       const savedValue = parsedCustomFieldValues[fieldId];
       acc[fieldId] = savedValue !== undefined ? savedValue : fallbackValues[fieldId] ?? "";
       return acc;
     }, { ...parsedCustomFieldValues });
+    const resolvedWhatsapp = resolveRegistrationPhoneValue(item, "whatsapp");
     const studentNamesValue = hydratedCustomFieldValues.studentNames ?? fallbackValues.studentNames;
 
     setEditingItem(item);
@@ -947,7 +992,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
     setEditForm({
       eventId: item.event_id || "",
       email: hydratedCustomFieldValues.email ?? fallbackValues.email,
-      whatsapp: hydratedCustomFieldValues.whatsapp ?? fallbackValues.whatsapp,
+      whatsapp: resolvedWhatsapp || hydratedCustomFieldValues.whatsapp || fallbackValues.whatsapp,
       studentName: hydratedCustomFieldValues.studentName ?? fallbackValues.studentName,
       studentNamesText: Array.isArray(studentNamesValue) ? studentNamesValue.join("\n") : String(studentNamesValue || ""),
       parentName: hydratedCustomFieldValues.parentName ?? fallbackValues.parentName,
@@ -1135,6 +1180,17 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
     setCreateSubmitError("");
 
     try {
+      const nextCustomFieldValues = { ...(createForm.customFieldValues || {}) };
+      const selectedCountryCode = String(createForm.whatsappCountryCode || "").trim();
+      getRegistrationFormFields(selectedCreateEvent)
+        .filter((field) => field.enabled !== false && field.type === "tel")
+        .forEach((field) => {
+          const rawTel = String(nextCustomFieldValues[field.id] ?? createForm[field.id] ?? "").trim();
+          if (rawTel && !rawTel.startsWith("+") && selectedCountryCode) {
+            nextCustomFieldValues[field.id] = `${selectedCountryCode} ${normalizeWhatsappValue(rawTel, selectedCountryCode)}`;
+          }
+        });
+
       const response = await fetch("/api/event-registrations", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1142,7 +1198,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
           eventId: createForm.eventId,
           eventCategory: selectedCreateEventCategory,
           email: String(createForm.email || "").trim(),
-          whatsappCountryCode: String(createForm.whatsappCountryCode || "").trim(),
+          whatsappCountryCode: selectedCountryCode,
           whatsapp: normalizeWhatsappValue(createForm.whatsapp, createForm.whatsappCountryCode),
           studentName: String(createForm.studentName || "").trim(),
           studentNames: Array.isArray(createForm.studentNames) ? createForm.studentNames.map((item) => String(item || "").trim()).filter(Boolean) : [],
@@ -1150,7 +1206,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
           schoolName: String(createForm.schoolName || "").trim(),
           className: String(createForm.className || "").trim(),
           notes: String(createForm.notes || "").trim(),
-          customFieldValues: createForm.customFieldValues || {},
+          customFieldValues: nextCustomFieldValues,
         }),
       });
       const data = await response.json().catch(() => ({}));
@@ -1326,7 +1382,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
                       </td>
                       <td className="overflow-hidden whitespace-nowrap px-6 py-4 text-[#245C4F]" title={getItemEventDates(item)}>{getItemEventDates(item)}</td>
                       {customRegistrationColumns.map((field) => {
-                        const value = getCustomFieldValue(item, field.id);
+                        const value = getCustomFieldValue(item, field.id, field.type);
                         return (
                           <td key={field.id} className="whitespace-normal break-words px-6 py-4 text-[#245C4F]">
                             <ExpandableColumnText text={value} title={field.label || field.id} onReadMore={setExpandedTextMessage} />
@@ -1986,7 +2042,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
                     <div className="rounded-2xl border border-[#2D8A6A]/12 bg-white px-4 py-4">
                       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#0D5C48]">Event registration details</p>
                       <div className="mt-3 space-y-2">
-                        {selectedDetailVisibleFields.map((field) => <p key={field.id}><span className="font-semibold text-[#063F32]">{field.label || field.id}:</span> {getCustomFieldValue(selected, field.id)}</p>)}
+                        {selectedDetailVisibleFields.map((field) => <p key={field.id}><span className="font-semibold text-[#063F32]">{field.label || field.id}:</span> {getCustomFieldValue(selected, field.id, field.type)}</p>)}
                       </div>
                     </div>
                   ) : null}
@@ -1998,7 +2054,7 @@ export default function PublicEventRegistrationsPage({ portalLabel = "Coordinato
                       <p><span className="font-semibold text-[#063F32]">School Name:</span> {selected.school_name || "-"}</p>
                       <p><span className="font-semibold text-[#063F32]">Class:</span> {selected.class_input || "-"}</p>
                       <p><span className="font-semibold text-[#063F32]">Email:</span> {selected.email || "-"}</p>
-                      {selected.whatsapp ? <p><span className="font-semibold text-[#063F32]">WhatsApp:</span> {String(selected.whatsapp).startsWith("+") ? selected.whatsapp : `+92 ${selected.whatsapp}`}</p> : null}
+                      {selected.whatsapp ? <p><span className="font-semibold text-[#063F32]">WhatsApp:</span> {resolveRegistrationPhoneValue(selected, "whatsapp") || selected.whatsapp}</p> : null}
                     </div>
                   </div> : null}
                   <div className="rounded-2xl border border-[#2D8A6A]/12 bg-white px-4 py-4">
