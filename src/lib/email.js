@@ -33,21 +33,24 @@ export function themedEmailShell({ eyebrow, title, intro, rows = [], bodyBlocks 
   const titleDividerWidth = Math.max(120, Math.min(String(title || "").length * 9, 260));
   const renderedRows = rows
     .map(
-      ([label, value]) => `
+      ([label, value], index) => {
+        const rowBorder = index < rows.length - 1 ? "border-bottom:1px solid #EFE7D4;" : "";
+        return `
         <tr>
-          <td style="padding:9px 14px 9px 0;color:#245C4F;vertical-align:top;width:42%;word-break:break-word;font-size:13px;line-height:1.55;font-weight:700;white-space:nowrap;">
+          <td style="padding:9px 14px 9px 0;${rowBorder}color:#245C4F;vertical-align:top;width:36%;font-size:13px;line-height:1.5;font-weight:700;white-space:normal;word-break:normal;overflow-wrap:break-word;">
             ${escapeHtml(label)}
           </td>
-          <td style="padding:9px 0;text-align:left;font-weight:400;color:#063F32;vertical-align:top;width:58%;word-break:break-word;overflow-wrap:anywhere;font-size:13px;line-height:1.55;white-space:normal;">
+          <td style="padding:9px 0;${rowBorder}text-align:left;font-weight:500;color:#063F32;vertical-align:top;width:64%;font-size:13px;line-height:1.5;white-space:normal;word-break:normal;overflow-wrap:break-word;">
             ${escapeHtml(value || "-")}
           </td>
         </tr>
-      `
+      `;
+      }
     )
     .join("");
   const renderedBodyBlocks = bodyBlocks
     .map((block) => `
-      <div style="margin-top:18px;padding:0;border-radius:20px;line-height:1.7;color:#245C4F;font-size:15px;">
+      <div style="margin-top:14px;padding:0;line-height:1.65;color:#245C4F;font-size:14px;">
         ${block}
       </div>
     `)
@@ -55,23 +58,23 @@ export function themedEmailShell({ eyebrow, title, intro, rows = [], bodyBlocks 
 
   return `
     <div style="margin:0;padding:0;background:radial-gradient(circle at top left,rgba(201,162,39,.12),transparent 26%),radial-gradient(circle at top right,rgba(45,138,106,.12),transparent 24%),linear-gradient(180deg,#FAF7F0 0%,#F7F1E3 100%);font-family:Arial,sans-serif;color:#063F32;">
-      <div style="max-width:760px;margin:0 auto;padding:20px 10px 26px;">
-        <div style="background:linear-gradient(135deg,rgba(6,63,50,.98),rgba(13,92,72,.96));border:1px solid rgba(228,198,102,.45);border-radius:30px;overflow:hidden;box-shadow:0 24px 80px rgba(13,59,46,.18);">
-          <div style="padding:22px 18px 18px;color:#FAF7F0;background:
+      <div style="max-width:640px;margin:0 auto;padding:16px 10px 20px;">
+        <div style="background:linear-gradient(135deg,rgba(6,63,50,.98),rgba(13,92,72,.96));border:1px solid rgba(228,198,102,.45);border-radius:24px;overflow:hidden;box-shadow:0 24px 80px rgba(13,59,46,.18);">
+          <div style="padding:20px 20px 16px;color:#FAF7F0;background:
             radial-gradient(circle at top right,rgba(228,198,102,.08),transparent 28%),
             radial-gradient(circle at bottom left,rgba(101,184,145,.12),transparent 30%),
             linear-gradient(135deg,rgba(6,63,50,.98),rgba(13,92,72,.96));">
             <p style="margin:0 0 10px;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#E4C766;font-weight:800;">${escapeHtml(eyebrow)}</p>
             <div style="height:1px;width:${titleDividerWidth}px;max-width:100%;background:linear-gradient(90deg,#E4C766,rgba(228,198,102,0));margin:0 0 14px;"></div>
             <h1 style="margin:0;font-size:24px;line-height:1.18;color:#FAF7F0;font-weight:700;">${escapeHtml(title)}</h1>
-            <p style="margin:12px 0 0;max-width:560px;font-size:14px;line-height:1.65;color:#EAF6EF;">${escapeHtml(intro)}</p>
+            <p style="margin:10px 0 0;max-width:560px;font-size:14px;line-height:1.6;color:#EAF6EF;">${escapeHtml(intro)}</p>
           </div>
-          <div style="padding:18px 12px 20px;background:linear-gradient(180deg,rgba(255,255,255,.98) 0%,rgba(250,247,240,.98) 100%);">
-            <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:separate;border-spacing:0;border:1px solid rgba(45,138,106,.16);border-radius:18px;overflow:hidden;background:linear-gradient(180deg,#ffffff 0%,#fffaf0 100%);box-shadow:0 14px 40px rgba(13,59,46,.08);">
+          <div style="padding:16px 16px 18px;background:linear-gradient(180deg,rgba(255,255,255,.98) 0%,rgba(250,247,240,.98) 100%);">
+            <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:separate;border-spacing:0;border:1px solid rgba(45,138,106,.16);border-radius:16px;overflow:hidden;background:linear-gradient(180deg,#ffffff 0%,#fffaf0 100%);box-shadow:0 14px 40px rgba(13,59,46,.08);">
               <tr>
                 <td style="width:4px;background-color:#c79a3b;font-size:0;line-height:0;border-radius:0"></td>
-                <td style="padding:14px 12px 8px;vertical-align:top;">
-                  <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:14px;table-layout:fixed;">
+                <td style="padding:8px 14px;vertical-align:top;">
+                  <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;font-size:13px;">
                     ${renderedRows}
                   </table>
                 </td>
@@ -455,14 +458,14 @@ export function buildPublicEventRegistrationEmailHtml({
         .filter(Boolean)
         .join("");
 
-      return `<div style="margin-top:14px;padding:14px 16px;border:1px solid #2D8A6A;border-radius:18px;background:#fffaf0;font-size:14px;line-height:1.7;color:#063F32;">${lines}</div>`;
+      return `<div style="margin-top:10px;padding:12px 14px;border:1px solid #2D8A6A;border-radius:14px;background:#fffaf0;font-size:13px;line-height:1.6;color:#063F32;">${lines}</div>`;
     }).join("")
-    : `<div style="margin-top:14px;padding:14px 16px;border:1px solid #2D8A6A;border-radius:18px;background:#fffaf0;font-size:14px;line-height:1.7;color:#063F32;">Payment methods will be shared by the coordinator.</div>`;
+    : `<div style="margin-top:10px;padding:12px 14px;border:1px solid #2D8A6A;border-radius:14px;background:#fffaf0;font-size:13px;line-height:1.6;color:#063F32;">Payment methods will be shared by the coordinator.</div>`;
 
   const coordinatorBlock = `
-    <div style="padding:16px;border:1px solid #2D8A6A;border-radius:18px;background:#fffaf0;font-size:14px;line-height:1.8;color:#063F32;">
-      <p style="margin:0 0 6px;"><strong>Coordinator:</strong> ${escapeHtml(coordinatorName || "Muhammad Adeel Hassan")}</p>
-      <p style="margin:0 0 6px;"><strong>Coordinator Email:</strong> ${escapeHtml(coordinatorEmail || "-")}</p>
+    <div style="padding:12px 14px;border:1px solid #2D8A6A;border-radius:14px;background:#fffaf0;font-size:13px;line-height:1.65;color:#063F32;">
+      <p style="margin:0 0 4px;"><strong>Coordinator:</strong> ${escapeHtml(coordinatorName || "Muhammad Adeel Hassan")}</p>
+      <p style="margin:0 0 4px;"><strong>Coordinator Email:</strong> ${escapeHtml(coordinatorEmail || "-")}</p>
       <p style="margin:0;"><strong>Coordinator WhatsApp:</strong> ${escapeHtml(coordinatorPhone || "+92 3101734369")}</p>
     </div>
   `;
@@ -478,9 +481,9 @@ export function buildPublicEventRegistrationEmailHtml({
       ["Event Fee", eventFee],
     ],
     bodyBlocks: [
-      `<div style="margin-top:22px;"><p style="margin:0 0 8px;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#0D5C48;font-weight:700;">Coordinator Details</p>${coordinatorBlock}</div>`,
-      `<div style="margin-top:22px;"><p style="margin:0 0 8px;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:#0D5C48;font-weight:700;">Payment Methods</p>${paymentBlocks}</div>`,
-      `<div style="padding:16px;border:1px solid #E4C766;border-radius:18px;background:#FFF5D6;color:#063F32;"><p style="margin:0;font-size:15px;line-height:1.8;">After sending the payment, kindly contact our coordinator with your registration number so your event registration can be verified.</p></div>`,
+      `<div><p style="margin:0 0 6px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#0D5C48;font-weight:700;">Coordinator Details</p>${coordinatorBlock}</div>`,
+      `<div><p style="margin:0 0 6px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:#0D5C48;font-weight:700;">Payment Methods</p>${paymentBlocks}</div>`,
+      `<div style="padding:12px 14px;border:1px solid #E4C766;border-radius:14px;background:#FFF5D6;color:#063F32;"><p style="margin:0;font-size:13px;line-height:1.6;">After sending the payment, kindly contact our coordinator with your registration number so your event registration can be verified.</p></div>`,
     ],
   });
 }

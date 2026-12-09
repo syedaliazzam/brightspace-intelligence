@@ -86,6 +86,7 @@ export function formatEventDateTime(value) {
   return new Intl.DateTimeFormat("en-PK", {
     dateStyle: "medium",
     timeStyle: "short",
+    timeZone: "Asia/Karachi",
   }).format(date);
 }
 
@@ -99,6 +100,7 @@ export function formatEventDate(value, endAt, scheduleDays) {
 
   return new Intl.DateTimeFormat("en-PK", {
     dateStyle: "medium",
+    timeZone: "Asia/Karachi",
   }).format(date);
 }
 
@@ -227,7 +229,7 @@ export function formatEventScheduleDates(startAtOrEvent, endAt, scheduleDays) {
   const sessionDates = getEventSessionDates(start, end, days);
   if (!sessionDates.length) {
     const d = new Date(start);
-    return Number.isNaN(d.getTime()) ? "-" : new Intl.DateTimeFormat("en-PK", { dateStyle: "medium" }).format(d);
+    return Number.isNaN(d.getTime()) ? "-" : new Intl.DateTimeFormat("en-PK", { dateStyle: "medium", timeZone: "Asia/Karachi" }).format(d);
   }
 
   const formatSingle = (date) => new Intl.DateTimeFormat("en-PK", { dateStyle: "medium", timeZone: "UTC" }).format(date);
