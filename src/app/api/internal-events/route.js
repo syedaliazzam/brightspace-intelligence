@@ -18,6 +18,35 @@ function clean(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function normalizeCourseIds(values) {
+  const inputValues = Array.isArray(values)
+    ? values
+    : typeof values === "string"
+      ? values.split(",")
+      : [];
+
+  const seen = new Set();
+  const normalized = [];
+  for (const value of inputValues) {
+    const id = clean(String(value || ""));
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) continue;
+    const key = id.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    normalized.push(key);
+  }
+  return normalized;
+}
+
+function parseJsonArrayField(formData, key) {
+  try {
+    const parsed = JSON.parse(String(formData.get(key) || "[]"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function parseDateTime(value) {
   const text = clean(value);
   if (!text) return null;
@@ -35,7 +64,8 @@ async function ensureInternalEventImageColumns() {
     ALTER TABLE internal_events
     ADD COLUMN IF NOT EXISTS image_bucket text,
     ADD COLUMN IF NOT EXISTS image_object_path text,
-    ADD COLUMN IF NOT EXISTS image_stored_path text
+    ADD COLUMN IF NOT EXISTS image_stored_path text,
+    ADD COLUMN IF NOT EXISTS target_course_ids text[]
   `;
 }
 
@@ -54,14 +84,6 @@ async function parseInternalEventRequest(request) {
   const contentType = String(request.headers.get("content-type") || "").toLowerCase();
   if (contentType.includes("multipart/form-data")) {
     const formData = await request.formData();
-    let visibleToRoles = [];
-    try {
-      const parsed = JSON.parse(String(formData.get("visibleToRoles") || "[]"));
-      visibleToRoles = Array.isArray(parsed) ? parsed : [];
-    } catch {
-      visibleToRoles = [];
-    }
-
     return {
       id: clean(formData.get("id")),
       title: clean(formData.get("title")),
@@ -70,7 +92,8 @@ async function parseInternalEventRequest(request) {
       scheduledStart: clean(formData.get("scheduledStart")),
       scheduledEnd: clean(formData.get("scheduledEnd")),
       status: clean(formData.get("status")),
-      visibleToRoles,
+      visibleToRoles: parseJsonArrayField(formData, "visibleToRoles"),
+      targetCourseIds: parseJsonArrayField(formData, "targetCourseIds"),
       image: formData.get("image"),
     };
   }
@@ -132,7 +155,8 @@ export async function GET(request) {
     if (mode === "options") {
       if (!WRITE_ROLES.has(role)) return json("Forbidden.", 403);
 
-      const attendees = await prisma.$queryRaw`
+      const [attendees, classes] = await Promise.all([
+        prisma.$queryRaw`
         SELECT
           u.id::text AS id,
           u.full_name,
@@ -144,9 +168,18 @@ export async function GET(request) {
           AND LOWER(r.name) IN ('teacher', 'admin', 'superadmin', 'coordinator')
           AND COALESCE(NULLIF(TRIM(u.email), ''), '') <> ''
         ORDER BY r.name ASC, u.full_name ASC
-      `;
+      `,
+        prisma.$queryRaw`
+          SELECT
+            id::text AS id,
+            COALESCE(NULLIF(class_level, ''), title) AS title
+          FROM courses
+          WHERE COALESCE(status, 'active'::user_status) = 'active'::user_status
+          ORDER BY COALESCE(NULLIF(class_level, ''), title) ASC
+        `,
+      ]);
 
-      return json("Internal event options fetched.", 200, { attendees });
+      return json("Internal event options fetched.", 200, { attendees, classes });
     }
 
     const values = [];
@@ -200,6 +233,7 @@ export async function GET(request) {
         ie.recording_synced_at,
         ie.google_last_error,
         ie.visible_to_roles,
+        ie.target_course_ids,
         ie.image_bucket,
         ie.image_object_path,
         ie.image_stored_path,
@@ -222,9 +256,32 @@ export async function GET(request) {
       ...values
     );
 
-    const visibleItems = role === "teacher"
+    const roleVisibleItems = role === "teacher"
       ? items
       : items.filter((item) => isEventVisibleToRole(item?.visible_to_roles, role));
+
+    let visibleItems = roleVisibleItems;
+    if (role === "parent") {
+      const parentCourseRows = await prisma.$queryRaw`
+        SELECT DISTINCT e.course_id::text AS course_id
+        FROM parent_profiles pp
+        INNER JOIN student_parents spp ON spp.parent_id = pp.id
+        INNER JOIN student_profiles sp ON sp.id = spp.student_id
+        INNER JOIN enrollments e ON e.student_id = sp.id
+        WHERE pp.user_id = ${session.user.id}::uuid
+          AND LOWER(COALESCE(e.status, 'active')) = 'active'
+          AND COALESCE(sp.status, 'active'::user_status) = 'active'::user_status
+          AND e.course_id IS NOT NULL
+      `;
+      const parentCourseIds = new Set(
+        parentCourseRows.map((row) => String(row.course_id || "").toLowerCase()).filter(Boolean)
+      );
+      visibleItems = roleVisibleItems.filter((item) => {
+        const targetCourseIds = normalizeCourseIds(item?.target_course_ids || []);
+        if (!targetCourseIds.length) return true;
+        return targetCourseIds.some((courseId) => parentCourseIds.has(courseId));
+      });
+    }
     const searchableItems = search
       ? visibleItems.filter((item) => {
           const haystack = [item?.title, item?.description, item?.attendee_name, item?.host_name]
@@ -257,6 +314,8 @@ export async function POST(request) {
     const scheduledStart = parseDateTime(body?.scheduledStart);
     const scheduledEnd = parseDateTime(body?.scheduledEnd);
     const visibleToRoles = normalizeVisibleRoles(body?.visibleToRoles ?? body?.visible_to_roles ?? []);
+    const rawTargetCourseIds = normalizeCourseIds(body?.targetCourseIds ?? body?.target_course_ids ?? []);
+    const targetCourseIds = visibleToRoles.length > 0 && !visibleToRoles.includes("parent") ? [] : rawTargetCourseIds;
     const imageFile = body?.image;
     if (role === "coordinator" && !visibleToRoles.includes("coordinator")) {
       visibleToRoles.push("coordinator");
@@ -330,6 +389,12 @@ export async function POST(request) {
       WHERE id = '${created.id}'::uuid
     `);
 
+    await prisma.$executeRaw`
+      UPDATE internal_events
+      SET target_course_ids = ${targetCourseIds.length ? targetCourseIds : null}::text[]
+      WHERE id = ${created.id}::uuid
+    `;
+
     let calendarError = "";
     try {
       const calendarData = await createCalendarLectureEvent({
@@ -391,6 +456,8 @@ export async function PATCH(request) {
     const scheduledEnd = parseDateTime(body?.scheduledEnd);
     const status = clean(body?.status || "scheduled").toLowerCase();
     const visibleToRoles = normalizeVisibleRoles(body?.visibleToRoles ?? body?.visible_to_roles ?? []);
+    const rawTargetCourseIds = normalizeCourseIds(body?.targetCourseIds ?? body?.target_course_ids ?? []);
+    const targetCourseIds = visibleToRoles.length > 0 && !visibleToRoles.includes("parent") ? [] : rawTargetCourseIds;
     const imageFile = body?.image;
     if (role === "coordinator" && !visibleToRoles.includes("coordinator")) {
       visibleToRoles.push("coordinator");
@@ -457,6 +524,12 @@ export async function PATCH(request) {
       SET visible_to_roles = ${visibleToRolesSql}
       WHERE id = '${id.replace(/'/g, "''")}'::uuid
     `);
+
+    await prisma.$executeRaw`
+      UPDATE internal_events
+      SET target_course_ids = ${targetCourseIds.length ? targetCourseIds : null}::text[]
+      WHERE id = ${id}::uuid
+    `;
 
     let calendarError = "";
     if (existingEvent.google_calendar_event_id) {

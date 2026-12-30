@@ -107,6 +107,50 @@ function statusTone(item) {
   return "bg-[#EEF4FF] text-[#1D4ED8]";
 }
 
+function TargetParentClassesFieldset({ classes = [], selectedIds = [], onToggle, idPrefix, disabled = false }) {
+  return (
+    <fieldset className="block lg:col-span-2">
+      <legend className="mb-2 block text-sm font-semibold text-[#245C4F]">Target parent classes (optional)</legend>
+      <div className="rounded-2xl border border-[#2D8A6A]/20 bg-white p-3">
+        {classes.length ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {classes.map((course) => {
+              const courseId = String(course.id || "").toLowerCase();
+              const checked = selectedIds.includes(courseId);
+              const inputId = `${idPrefix}-${courseId}`;
+              return (
+                <label
+                  key={courseId}
+                  htmlFor={inputId}
+                  className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm transition ${
+                    checked
+                      ? "border-[#2D8A6A] bg-[#EAF6EF]"
+                      : "border-[#2D8A6A]/10 bg-[#FAF7F0]"
+                  }`}
+                >
+                  <input
+                    id={inputId}
+                    type="checkbox"
+                    value={courseId}
+                    checked={checked}
+                    disabled={disabled}
+                    onChange={() => onToggle(courseId)}
+                    className="h-4 w-4 rounded border-[#2D8A6A] text-[#0D5C48] focus:ring-[#2D8A6A] disabled:opacity-70"
+                  />
+                  <span className="font-medium text-[#245C4F]">{course.title}</span>
+                </label>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-[#245C4F]">No active classes found.</p>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-[#2D8A6A]">Select specific classes (e.g. Prep) so only parents of those classes see this event. Leave empty to show to all parents.</p>
+    </fieldset>
+  );
+}
+
 export default function InternalEventsPage({
   portalLabel = "Coordinator portal",
   canCreate = true,
@@ -114,6 +158,7 @@ export default function InternalEventsPage({
 } = {}) {
   const [items, setItems] = useState([]);
   const [attendees, setAttendees] = useState([]);
+  const [classes, setClasses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [syncingId, setSyncingId] = useState("");
@@ -123,8 +168,10 @@ export default function InternalEventsPage({
   const [editAttendeeOpen, setEditAttendeeOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [visibleToRoles, setVisibleToRoles] = useState([]);
+  const [targetCourseIds, setTargetCourseIds] = useState([]);
   const [editingItem, setEditingItem] = useState(null);
   const [editVisibleToRoles, setEditVisibleToRoles] = useState([]);
+  const [editTargetCourseIds, setEditTargetCourseIds] = useState([]);
   const [editSaving, setEditSaving] = useState(false);
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
@@ -170,7 +217,10 @@ export default function InternalEventsPage({
     if (!canCreate) return;
     const response = await fetch("/api/internal-events?mode=options", { cache: "no-store" });
     const data = await response.json();
-    if (response.ok) setAttendees(Array.isArray(data.attendees) ? data.attendees : []);
+    if (response.ok) {
+      setAttendees(Array.isArray(data.attendees) ? data.attendees : []);
+      setClasses(Array.isArray(data.classes) ? data.classes : []);
+    }
   }, [canCreate]);
 
   useEffect(() => {
@@ -217,6 +267,11 @@ export default function InternalEventsPage({
     });
   }, [items, localSearch, search]);
 
+  const classTitleById = useMemo(
+    () => new Map(classes.map((item) => [String(item.id || "").toLowerCase(), item.title || ""])),
+    [classes]
+  );
+
   const summary = useMemo(
     () => ({
       total: visibleItems.length,
@@ -237,7 +292,9 @@ export default function InternalEventsPage({
       payload.append("attendeeUserId", form.attendeeUserId);
       payload.append("scheduledStart", form.scheduledStart);
       payload.append("scheduledEnd", form.scheduledEnd);
+      const resolvedCourseIds = visibleToRoles.length > 0 && !visibleToRoles.includes("parent") ? [] : targetCourseIds;
       payload.append("visibleToRoles", JSON.stringify(visibleToRoles));
+      payload.append("targetCourseIds", JSON.stringify(resolvedCourseIds));
       if (imageFile instanceof File && imageFile.size > 0) payload.append("image", imageFile);
 
       const response = await fetch("/api/internal-events", {
@@ -258,6 +315,7 @@ export default function InternalEventsPage({
       setImagePreview("");
       if (imageInputRef.current) imageInputRef.current.value = "";
       setVisibleToRoles([]);
+      setTargetCourseIds([]);
       await load();
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Unable to create event.");
@@ -270,6 +328,7 @@ export default function InternalEventsPage({
     setError("");
     setEditingItem(item);
     setEditVisibleToRoles(normalizeVisibleRoles(item.visible_to_roles || []));
+    setEditTargetCourseIds(Array.isArray(item.target_course_ids) ? item.target_course_ids.map((id) => String(id).toLowerCase()) : []);
     setEditImageFile(null);
     setEditImagePreview(item.image_url || "");
     if (editImageInputRef.current) editImageInputRef.current.value = "";
@@ -289,6 +348,7 @@ export default function InternalEventsPage({
   function closeEditModal() {
     setEditingItem(null);
     setEditVisibleToRoles([]);
+    setEditTargetCourseIds([]);
     setEditSaving(false);
     setEditImageFile(null);
     setEditImagePreview("");
@@ -318,7 +378,9 @@ export default function InternalEventsPage({
       payload.append("scheduledStart", editForm.scheduledStart);
       payload.append("scheduledEnd", editForm.scheduledEnd);
       payload.append("status", editForm.status);
+      const resolvedCourseIds = editVisibleToRoles.length > 0 && !editVisibleToRoles.includes("parent") ? [] : editTargetCourseIds;
       payload.append("visibleToRoles", JSON.stringify(editVisibleToRoles));
+      payload.append("targetCourseIds", JSON.stringify(resolvedCourseIds));
       if (editImageFile instanceof File && editImageFile.size > 0) payload.append("image", editImageFile);
 
       const response = await fetch("/api/internal-events", {
@@ -504,6 +566,14 @@ export default function InternalEventsPage({
 
                 <p className="mt-2 text-xs text-[#2D8A6A]">Select one or more roles. Leave empty to show the event to all portals.</p>
               </fieldset>
+              {(visibleToRoles.includes("parent") || visibleToRoles.length === 0) ? (
+                <TargetParentClassesFieldset
+                  classes={classes}
+                  selectedIds={targetCourseIds}
+                  idPrefix="target-course"
+                  onToggle={(courseId) => setTargetCourseIds((current) => toggleRoleSelection(current, courseId))}
+                />
+              ) : null}
               <div className="lg:col-span-2">
                 <button
                   type="submit"
@@ -561,7 +631,14 @@ export default function InternalEventsPage({
                       key={item.id}
                       className="border-t border-[#2D8A6A]/10 transition"
                     >
-                      <td className="px-5 py-4 font-medium text-[#063F32]">{item.title}</td>
+                      <td className="px-5 py-4 font-medium text-[#063F32]">
+                        <p>{item.title}</p>
+                        {canCreate && Array.isArray(item.target_course_ids) && item.target_course_ids.length ? (
+                          <p className="mt-1 text-xs font-normal text-[#2D8A6A]">
+                            Parent classes: {item.target_course_ids.map((id) => classTitleById.get(String(id || "").toLowerCase()) || id).join(", ")}
+                          </p>
+                        ) : null}
+                      </td>
                       <td className="px-5 py-4">
                         {item.image_url ? (
                           // eslint-disable-next-line @next/next/no-img-element
@@ -768,6 +845,15 @@ export default function InternalEventsPage({
                   </div>
                   <p className="mt-2 text-xs text-[#2D8A6A]">Select one or more roles. Leave empty to show the event to all portals.</p>
                 </fieldset>
+                {(editVisibleToRoles.includes("parent") || editVisibleToRoles.length === 0) ? (
+                  <TargetParentClassesFieldset
+                    classes={classes}
+                    selectedIds={editTargetCourseIds}
+                    idPrefix="edit-target-course"
+                    disabled={editSaving}
+                    onToggle={(courseId) => setEditTargetCourseIds((current) => toggleRoleSelection(current, courseId))}
+                  />
+                ) : null}
                 <div className="flex flex-wrap gap-3 lg:col-span-2">
                   <button
                     type="submit"
