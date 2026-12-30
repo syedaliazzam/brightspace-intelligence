@@ -107,10 +107,14 @@ function statusTone(item) {
   return "bg-[#EEF4FF] text-[#1D4ED8]";
 }
 
-function TargetParentClassesFieldset({ classes = [], selectedIds = [], onToggle, idPrefix, disabled = false }) {
+function shouldShowClassTargeting(roles = []) {
+  return roles.length === 0 || roles.includes("parent") || roles.includes("teacher");
+}
+
+function TargetClassesFieldset({ classes = [], selectedIds = [], onToggle, idPrefix, disabled = false }) {
   return (
     <fieldset className="block lg:col-span-2">
-      <legend className="mb-2 block text-sm font-semibold text-[#245C4F]">Target parent classes (optional)</legend>
+      <legend className="mb-2 block text-sm font-semibold text-[#245C4F]">Target classes (optional)</legend>
       <div className="rounded-2xl border border-[#2D8A6A]/20 bg-white p-3">
         {classes.length ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -146,7 +150,7 @@ function TargetParentClassesFieldset({ classes = [], selectedIds = [], onToggle,
           <p className="text-xs text-[#245C4F]">No active classes found.</p>
         )}
       </div>
-      <p className="mt-2 text-xs text-[#2D8A6A]">Select specific classes (e.g. Prep) so only parents of those classes see this event. Leave empty to show to all parents.</p>
+      <p className="mt-2 text-xs text-[#2D8A6A]">Select specific classes (e.g. Prep) so only Parents and Teachers of those classes see this event. Leave empty to show to all selected portals.</p>
     </fieldset>
   );
 }
@@ -292,7 +296,7 @@ export default function InternalEventsPage({
       payload.append("attendeeUserId", form.attendeeUserId);
       payload.append("scheduledStart", form.scheduledStart);
       payload.append("scheduledEnd", form.scheduledEnd);
-      const resolvedCourseIds = visibleToRoles.length > 0 && !visibleToRoles.includes("parent") ? [] : targetCourseIds;
+      const resolvedCourseIds = shouldShowClassTargeting(visibleToRoles) ? targetCourseIds : [];
       payload.append("visibleToRoles", JSON.stringify(visibleToRoles));
       payload.append("targetCourseIds", JSON.stringify(resolvedCourseIds));
       if (imageFile instanceof File && imageFile.size > 0) payload.append("image", imageFile);
@@ -378,7 +382,7 @@ export default function InternalEventsPage({
       payload.append("scheduledStart", editForm.scheduledStart);
       payload.append("scheduledEnd", editForm.scheduledEnd);
       payload.append("status", editForm.status);
-      const resolvedCourseIds = editVisibleToRoles.length > 0 && !editVisibleToRoles.includes("parent") ? [] : editTargetCourseIds;
+      const resolvedCourseIds = shouldShowClassTargeting(editVisibleToRoles) ? editTargetCourseIds : [];
       payload.append("visibleToRoles", JSON.stringify(editVisibleToRoles));
       payload.append("targetCourseIds", JSON.stringify(resolvedCourseIds));
       if (editImageFile instanceof File && editImageFile.size > 0) payload.append("image", editImageFile);
@@ -566,8 +570,8 @@ export default function InternalEventsPage({
 
                 <p className="mt-2 text-xs text-[#2D8A6A]">Select one or more roles. Leave empty to show the event to all portals.</p>
               </fieldset>
-              {(visibleToRoles.includes("parent") || visibleToRoles.length === 0) ? (
-                <TargetParentClassesFieldset
+              {shouldShowClassTargeting(visibleToRoles) ? (
+                <TargetClassesFieldset
                   classes={classes}
                   selectedIds={targetCourseIds}
                   idPrefix="target-course"
@@ -635,7 +639,7 @@ export default function InternalEventsPage({
                         <p>{item.title}</p>
                         {canCreate && Array.isArray(item.target_course_ids) && item.target_course_ids.length ? (
                           <p className="mt-1 text-xs font-normal text-[#2D8A6A]">
-                            Parent classes: {item.target_course_ids.map((id) => classTitleById.get(String(id || "").toLowerCase()) || id).join(", ")}
+                            Classes: {item.target_course_ids.map((id) => classTitleById.get(String(id || "").toLowerCase()) || id).join(", ")}
                           </p>
                         ) : null}
                       </td>
@@ -845,8 +849,8 @@ export default function InternalEventsPage({
                   </div>
                   <p className="mt-2 text-xs text-[#2D8A6A]">Select one or more roles. Leave empty to show the event to all portals.</p>
                 </fieldset>
-                {(editVisibleToRoles.includes("parent") || editVisibleToRoles.length === 0) ? (
-                  <TargetParentClassesFieldset
+                {shouldShowClassTargeting(editVisibleToRoles) ? (
+                  <TargetClassesFieldset
                     classes={classes}
                     selectedIds={editTargetCourseIds}
                     idPrefix="edit-target-course"

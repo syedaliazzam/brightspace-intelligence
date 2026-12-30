@@ -38,6 +38,14 @@ function normalizeCourseIds(values) {
   return normalized;
 }
 
+function resolveTargetCourseIds(visibleToRoles = [], rawTargetCourseIds = []) {
+  const includesClassAudience =
+    visibleToRoles.length === 0 ||
+    visibleToRoles.includes("parent") ||
+    visibleToRoles.includes("teacher");
+  return includesClassAudience ? rawTargetCourseIds : [];
+}
+
 function parseJsonArrayField(formData, key) {
   try {
     const parsed = JSON.parse(String(formData.get(key) || "[]"));
@@ -185,6 +193,7 @@ export async function GET(request) {
     const values = [];
     const conditions = [];
 
+    let teacherAttendeeExpr = "FALSE";
     if (role === "teacher") {
       values.push(session.user.id);
       const teacherIdIndex = values.length;
@@ -196,13 +205,15 @@ export async function GET(request) {
       const teacherPhoneIndex = values.length;
       values.push(session.user.full_name || session.user.name || "");
       const teacherNameIndex = values.length;
-      conditions.push(`(
-        ie.attendee_user_id = $${teacherIdIndex}::uuid
-        OR LOWER(COALESCE(attendee.email, '')) = LOWER($${teacherEmailIndex})
-        OR LOWER(COALESCE(attendee.username, '')) = LOWER($${teacherUsernameIndex})
-        OR REGEXP_REPLACE(COALESCE(attendee.phone, ''), '\\D', '', 'g') = REGEXP_REPLACE($${teacherPhoneIndex}, '\\D', '', 'g')
-        OR LOWER(TRIM(COALESCE(attendee.full_name, ''))) = LOWER(TRIM($${teacherNameIndex}))
-      )`);
+      teacherAttendeeExpr = `
+        (
+          ie.attendee_user_id = $${teacherIdIndex}::uuid
+          OR LOWER(COALESCE(attendee.email, '')) = LOWER($${teacherEmailIndex})
+          OR LOWER(COALESCE(attendee.username, '')) = LOWER($${teacherUsernameIndex})
+          OR REGEXP_REPLACE(COALESCE(attendee.phone, ''), '\\D', '', 'g') = REGEXP_REPLACE($${teacherPhoneIndex}, '\\D', '', 'g')
+          OR LOWER(TRIM(COALESCE(attendee.full_name, ''))) = LOWER(TRIM($${teacherNameIndex}))
+        )
+      `;
     }
 
     if (search) {
@@ -245,7 +256,8 @@ export async function GET(request) {
         attendee.full_name AS attendee_name,
         attendee.email AS attendee_email,
         attendee_role.name AS attendee_role,
-        'cohost'::text AS attendee_meet_role
+        'cohost'::text AS attendee_meet_role,
+        ${teacherAttendeeExpr} AS is_teacher_attendee
       FROM internal_events ie
       LEFT JOIN users host ON host.id = ie.host_user_id
       LEFT JOIN users attendee ON attendee.id = ie.attendee_user_id
@@ -261,7 +273,42 @@ export async function GET(request) {
       : items.filter((item) => isEventVisibleToRole(item?.visible_to_roles, role));
 
     let visibleItems = roleVisibleItems;
-    if (role === "parent") {
+    if (role === "teacher") {
+      const teacherCourseRows = await prisma.$queryRaw`
+        SELECT DISTINCT course_id::text AS course_id
+        FROM (
+          SELECT ta.course_id
+          FROM teacher_profiles tp
+          INNER JOIN teacher_assignments ta ON ta.teacher_id = tp.id
+          WHERE tp.user_id = ${session.user.id}::uuid
+            AND COALESCE(ta.status, 'active'::user_status) = 'active'::user_status
+            AND ta.course_id IS NOT NULL
+          UNION
+          SELECT e.course_id
+          FROM teacher_profiles tp
+          INNER JOIN lecture_schedules ls ON ls.teacher_id = tp.id
+          INNER JOIN enrollments e ON e.id = ls.enrollment_id
+          WHERE tp.user_id = ${session.user.id}::uuid
+            AND LOWER(COALESCE(e.status, 'active')) = 'active'
+            AND LOWER(COALESCE(ls.status::text, 'scheduled')) <> 'cancelled'
+            AND e.course_id IS NOT NULL
+        ) teacher_courses
+      `;
+      const teacherCourseIds = new Set(
+        teacherCourseRows.map((row) => String(row.course_id || "").toLowerCase()).filter(Boolean)
+      );
+      visibleItems = roleVisibleItems.filter((item) => {
+        const allowedRoles = normalizeVisibleRoles(item?.visible_to_roles || []);
+        const targetCourseIds = normalizeCourseIds(item?.target_course_ids || []);
+        const isAttendee = Boolean(item?.is_teacher_attendee);
+        if (targetCourseIds.length > 0) {
+          const matchesClass = targetCourseIds.some((courseId) => teacherCourseIds.has(courseId));
+          if (!matchesClass) return false;
+          return allowedRoles.length === 0 || allowedRoles.includes("teacher") || isAttendee;
+        }
+        return allowedRoles.includes("teacher") || isAttendee;
+      });
+    } else if (role === "parent") {
       const parentCourseRows = await prisma.$queryRaw`
         SELECT DISTINCT e.course_id::text AS course_id
         FROM parent_profiles pp
@@ -315,7 +362,7 @@ export async function POST(request) {
     const scheduledEnd = parseDateTime(body?.scheduledEnd);
     const visibleToRoles = normalizeVisibleRoles(body?.visibleToRoles ?? body?.visible_to_roles ?? []);
     const rawTargetCourseIds = normalizeCourseIds(body?.targetCourseIds ?? body?.target_course_ids ?? []);
-    const targetCourseIds = visibleToRoles.length > 0 && !visibleToRoles.includes("parent") ? [] : rawTargetCourseIds;
+    const targetCourseIds = resolveTargetCourseIds(visibleToRoles, rawTargetCourseIds);
     const imageFile = body?.image;
     if (role === "coordinator" && !visibleToRoles.includes("coordinator")) {
       visibleToRoles.push("coordinator");
@@ -457,7 +504,7 @@ export async function PATCH(request) {
     const status = clean(body?.status || "scheduled").toLowerCase();
     const visibleToRoles = normalizeVisibleRoles(body?.visibleToRoles ?? body?.visible_to_roles ?? []);
     const rawTargetCourseIds = normalizeCourseIds(body?.targetCourseIds ?? body?.target_course_ids ?? []);
-    const targetCourseIds = visibleToRoles.length > 0 && !visibleToRoles.includes("parent") ? [] : rawTargetCourseIds;
+    const targetCourseIds = resolveTargetCourseIds(visibleToRoles, rawTargetCourseIds);
     const imageFile = body?.image;
     if (role === "coordinator" && !visibleToRoles.includes("coordinator")) {
       visibleToRoles.push("coordinator");
